@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.1.2 (2026-12-24)
+
+- Parse package manager options (`--filter`, `-F`, `-C`, `--dir`, `--prefix`, `--cwd`, `--workspace`, `-r`, ...) and their values before the script name, and resolve the script after `run`/`run-script`.
+- Do not treat package manager built-in commands, `exec`/`dlx`/`x` invocations, inline `bun -e` code or package version specifiers such as `pnpm@10.33.2` as missing scripts.
+- Accept package scripts that are defined in any `package.json` in the repository, including nested workspace packages.
+- Ignore git refs (`origin/main`, `upstream/main`, `HEAD~1`, `refs/...`), prose slash pairs such as `try/except` and `if/else`, GitHub `owner/repo` references, placeholder paths, bare extensions and negated mentions such as "there is no `requirements.txt`".
+- Accept bare filenames that exist anywhere in the repository; explicit relative paths are still checked at their resolved location.
+- Read multi-target Makefile rules (`check test:`), follow `include`/`-include`/`sinclude` directives, and index Makefiles in subdirectories.
+
 ## 0.1.1 (2026-12-24)
 
 - Exclude Python bytecode (`__pycache__`, `*.pyc`) from the npm package.

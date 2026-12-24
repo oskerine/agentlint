@@ -48,7 +48,7 @@ With no path, `agentlint` checks the current directory recursively for `AGENTS.m
 
 ## GitHub Action
 
-Pin the action to a released tag: `v1` tracks the latest `v1.x` release, and `v0.1.1` pins that exact version.
+Pin the action to a released tag: `v1` tracks the latest `v1.x` release, and `v0.1.2` pins that exact version.
 
 ~~~yaml
 name: Agent instructions
@@ -60,7 +60,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: oskerine/agentlint@v0.1.1
+      - uses: oskerine/agentlint@v0.1.2
         with:
           path: .
           fail-on: warning   # action default: warnings and errors fail the step

@@ -247,3 +247,273 @@ def test_non_utf8_instruction_file_is_an_error(tmp_path: Path) -> None:
     issues, _, checked = lint_files(files, root=tmp_path)
     assert checked == 0
     assert [issue.rule_id for issue in issues] == ["AGL-IO-001"]
+
+
+# --- v0.1.2 false-positive fixes -------------------------------------------------------
+
+
+def lint_messages(root: Path, target: Path | None = None) -> list[str]:
+    files, _ = discover_files([target or root])
+    issues, _, _ = lint_files(files, root=root)
+    return [issue.message for issue in issues]
+
+
+def flagged(messages: list[str], needle: str) -> bool:
+    return any(needle in message for message in messages)
+
+
+def test_package_manager_flags_before_script_are_skipped(tmp_path: Path) -> None:
+    write(
+        tmp_path / "AGENTS.md",
+        "```bash\n"
+        "pnpm --filter web run build\n"
+        "pnpm --filter=web build\n"
+        "pnpm -F web test\n"
+        "npm --prefix apps/web run test\n"
+        "yarn --cwd packages/app run lint\n"
+        "pnpm -C web build\n"
+        "pnpm --dir web lint\n"
+        "bun run --cwd packages/app test\n"
+        "pnpm -r build\n"
+        "pnpm -r --parallel lint\n"
+        "pnpm --workspace web run test\n"
+        "yarn --silent build\n"
+        "npm run --if-present build\n"
+        "pnpm --filter web run missing-one\n"
+        "```\n",
+    )
+    scripts = {"build": "x", "test": "x", "lint": "x"}
+    write(tmp_path / "package.json", json.dumps({"scripts": scripts}))
+    messages = lint_messages(tmp_path)
+    for bad in ('"--filter"', '"--prefix"', '"--cwd"', '"-C"', '"-r"', '"-F"', '"--dir"', '"run"'):
+        assert not flagged(messages, "Package script " + bad), bad
+    assert flagged(messages, 'Package script "missing-one"')
+    assert sum("Package script" in m for m in messages) == 1
+
+
+def test_package_manager_builtins_and_tools_are_not_scripts(tmp_path: Path) -> None:
+    commands = [
+        "npm install",
+        "npm i",
+        "pnpm add left-pad",
+        "npm remove left-pad",
+        "npm rm x",
+        "pnpm exec tsc",
+        "pnpm dlx cowsay",
+        "bun x cowsay",
+        "npm create vite",
+        "npm init -y",
+        "npm publish",
+        "npm pack",
+        "npm login",
+        "npm whoami",
+        "npm config list",
+        "npm cache clean",
+        "npm audit",
+        "npm outdated",
+        "npm update",
+        "pnpm upgrade",
+        "npm link",
+        "npm unlink",
+        "npm why x",
+        "npm list",
+        "npm ls",
+        "npm info x",
+        "npm view x",
+        "npm version patch",
+        "npm help",
+        "pnpm patch x",
+        "pnpm dedupe",
+        "npm prune",
+        "npm rebuild",
+        "npm ci",
+        "pnpm store prune",
+        "bun pm ls",
+        "pnpm setup",
+        "pnpm -w build",
+        "pnpm vitest run",
+        "pnpm turbo run build",
+        "bun -e 'const a = 1'",
+        "pnpm@10.33.2",
+        'npm "markdown checker"',
+        "npm run lint, fix it",
+    ]
+    write(tmp_path / "AGENTS.md", "```bash\n" + "\n".join(commands) + "\n```\n")
+    write(tmp_path / "package.json", json.dumps({"scripts": {"build": "x", "lint": "x"}}))
+    messages = lint_messages(tmp_path)
+    assert not [m for m in messages if "Package script" in m], messages
+
+
+def test_package_scripts_found_in_nested_packages(tmp_path: Path) -> None:
+    write(tmp_path / "AGENTS.md", "Run `pnpm --filter web build` and `npm run nope`.\n")
+    write(tmp_path / "package.json", json.dumps({"scripts": {}}))
+    write(tmp_path / "apps" / "web" / "package.json", json.dumps({"scripts": {"build": "x"}}))
+    messages = lint_messages(tmp_path)
+    assert not flagged(messages, 'Package script "build"')
+    assert flagged(messages, 'Package script "nope"')
+
+
+def test_git_refs_and_slash_phrases_are_not_paths(tmp_path: Path) -> None:
+    tokens = [
+        "origin/main",
+        "origin/master",
+        "upstream/main",
+        "HEAD~1",
+        "refs/heads/main",
+        "refs/tags/v1.0",
+        "origin/dev...HEAD",
+        "try/except",
+        "try/catch",
+        "if/else",
+        "async/await",
+        "stdin/stdout",
+        "stdout/stderr",
+        "true/false",
+        "yes/no",
+        "on/off",
+        "get/set",
+        "push/pull",
+        "import/export",
+        "input/output",
+        "client/server",
+        "request/response",
+        "encode/decode",
+        "serialize/deserialize",
+        "and/or",
+        "http/https",
+        "ipv4/ipv6",
+        "utf-8/ascii",
+        "arm64/amd64",
+        "x86/x64",
+        "macos/linux",
+        "windows/linux",
+        "prod/staging",
+        "dev/prod",
+        "light/dark",
+        "try/finally",
+    ]
+    body = "# Rules\n\n" + " ".join("`" + t + "`" for t in tokens) + "\n\nSee `src/missing.py`.\n"
+    write(tmp_path / "AGENTS.md", body)
+    messages = lint_messages(tmp_path)
+    for token in tokens:
+        assert not flagged(messages, '"' + token + '"'), token
+    assert flagged(messages, "src/missing.py")
+
+
+def test_github_owner_repo_references_are_not_paths(tmp_path: Path) -> None:
+    write(
+        tmp_path / "AGENTS.md",
+        "# Rules\n\n"
+        "- Public repository (`octo/sample`, MIT).\n"
+        "- [`octo/other-repo`](https://github.com/octo/other-repo)\n"
+        "- GitHub Actions (`uses: octo/tool`).\n"
+        "- Fork of `vercel/next.js`.\n"
+        "- See `src/missing.py` and [gone](./foo/bar.md).\n",
+    )
+    messages = lint_messages(tmp_path)
+    for token in ("octo/sample", "octo/other-repo", "octo/tool", "vercel/next.js"):
+        assert not flagged(messages, '"' + token + '"'), token
+    assert flagged(messages, "src/missing.py")
+    assert flagged(messages, "./foo/bar.md")
+
+
+def test_placeholder_paths_are_ignored(tmp_path: Path) -> None:
+    tokens = [
+        "format-<language>.txt",
+        "src/<module>/index.ts",
+        "docs/{name}.md",
+        "src/${name}.ts",
+        "docs/[slug].md",
+        "src/*.py",
+        "release/...",
+        "your_file.py",
+        "EXAMPLE_config.json",
+        "lib/path/to/file.js",
+        ".ts",
+        ".md",
+    ]
+    write(tmp_path / "AGENTS.md", "# Rules\n\n" + " ".join("`" + t + "`" for t in tokens) + "\n")
+    messages = lint_messages(tmp_path)
+    assert not [m for m in messages if "does not exist" in m], messages
+
+
+def test_negated_existence_mentions_are_ignored(tmp_path: Path) -> None:
+    write(
+        tmp_path / "AGENTS.md",
+        "# Rules\n\n"
+        "- Managed with uv, there is no `requirements.txt`.\n"
+        "- There is no workspace-level `pyproject.toml` here.\n"
+        "- Run without `setup.cfg` present.\n"
+        "- Do not create `bar.json`.\n"
+        "- The project doesn't use `setup.py`.\n"
+        "- Managed with uv, there is no\n`constraints.txt`.\n"
+        "- A root `CONTEXT.md` does not exist yet.\n"
+        "- Do not edit `src/keep.py` by hand.\n",
+    )
+    messages = lint_messages(tmp_path)
+    for token in (
+        "requirements.txt",
+        "pyproject.toml",
+        "setup.cfg",
+        "bar.json",
+        "setup.py",
+        "constraints.txt",
+        "CONTEXT.md",
+    ):
+        assert not flagged(messages, '"' + token + '"'), (token, messages)
+    assert flagged(messages, "src/keep.py")
+
+
+def test_bare_filenames_found_anywhere_are_not_missing(tmp_path: Path) -> None:
+    write(
+        tmp_path / "AGENTS.md",
+        "# Rules\n\nEdit `requirements.txt`, `Dockerfile.cfg`, `tsconfig.json` and `nowhere.txt`.\n"
+        "But `docs/tsconfig.json` is explicit.\n",
+    )
+    write(tmp_path / "pkg" / "requirements.txt", "")
+    write(tmp_path / "docker" / "Dockerfile.cfg", "")
+    write(tmp_path / "apps" / "web" / "tsconfig.json", "{}")
+    write(tmp_path / "node_modules" / "x" / "nowhere.txt", "")
+    messages = lint_messages(tmp_path)
+    for token in ("requirements.txt", "Dockerfile.cfg", '"tsconfig.json"'):
+        assert not flagged(messages, token), (token, messages)
+    assert flagged(messages, "nowhere.txt")
+    assert flagged(messages, "docs/tsconfig.json")
+
+
+def test_makefile_multi_target_includes_and_nested_makefiles(tmp_path: Path) -> None:
+    write(
+        tmp_path / "AGENTS.md",
+        "```bash\nmake check\nmake test\nmake build\nmake lint\nmake frontend\nmake unit\n"
+        "make nope\n```\n",
+    )
+    write(
+        tmp_path / "Makefile",
+        "VAR := 1\nOTHER = 2\nMORE ?= 3\nPLUS += 4\n.PHONY: check\n%.o: %.c\n\tcc $<\n"
+        "check test: deps\n\techo ok\nbuild lint:\n\techo ok\ninclude Makefile.frontend\n"
+        "-include missing.mk\n",
+    )
+    write(tmp_path / "Makefile.frontend", "frontend: install_frontend\n\techo ok\n")
+    write(tmp_path / "libs" / "core" / "Makefile", "unit tests:\n\techo ok\n")
+    messages = lint_messages(tmp_path)
+    for name in ("check", "test", "build", "lint", "frontend", "unit"):
+        assert not flagged(messages, 'Make target "' + name + '"'), (name, messages)
+    assert flagged(messages, 'Make target "nope"')
+
+
+def test_nested_makefile_counts_when_root_has_none(tmp_path: Path) -> None:
+    write(tmp_path / "AGENTS.md", "```bash\nmake test\nmake lint\n```\n")
+    write(tmp_path / "libs" / "core" / "Makefile", "test tests:\n\techo ok\n")
+    messages = lint_messages(tmp_path)
+    assert not flagged(messages, 'Make target "test"'), messages
+    assert flagged(messages, 'Make target "lint"')
+    assert not flagged(messages, "no Makefile was found")
+
+
+def test_makefile_include_glob_and_cycles(tmp_path: Path) -> None:
+    write(tmp_path / "AGENTS.md", "```bash\nmake alpha\nmake beta\n```\n")
+    write(tmp_path / "Makefile", "include mk/*.mk\ninclude Makefile\nalpha:\n\techo\n")
+    write(tmp_path / "mk" / "b.mk", "beta:\n\techo\ninclude ../Makefile\n")
+    messages = lint_messages(tmp_path)
+    assert not flagged(messages, 'Make target "alpha"'), messages
+    assert not flagged(messages, 'Make target "beta"'), messages

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections.abc import Iterable, Sequence
 from pathlib import Path
@@ -163,6 +164,457 @@ _NEGATION_RE = re.compile(
 )
 
 
+# --- Package manager command parsing -------------------------------------------------
+
+_PM_START_RE = re.compile(r"(?<![\w./@-])(npm|pnpm|yarn|bun)(?![\w.-])")
+_PM_RUN_WORDS = {"run", "run-script"}
+_PM_EXEC_WORDS = {"exec", "x", "dlx"}
+_PM_VALUE_OPTIONS = {
+    "--filter",
+    "-F",
+    "--filter-prod",
+    "-C",
+    "--dir",
+    "--prefix",
+    "--cwd",
+    "--workspace",
+    "--package",
+    "-p",
+    "--registry",
+    "--userconfig",
+    "--cache",
+    "--loglevel",
+    "--omit",
+    "--include",
+    "--tag",
+    "--access",
+    "--shell-mode",
+    "-c",
+    "--config",
+    "--tsconfig-override",
+    "--env-file",
+    "--conditions",
+    "--import",
+    "--preload",
+    "--require",
+    "--loader",
+    "--define",
+    "-d",
+    "--reporter",
+    "--timeout",
+    "--grep",
+    "--workspace-concurrency",
+    "-e",
+    "--eval",
+    "--print",
+}
+# Options whose value is a directory or package: a following "run" belongs to the
+# package manager. Other value options (bun -r/--preload/--env-file ...) only take a
+# value when they appear before the script name.
+_PM_SCOPE_OPTIONS = {
+    "--filter",
+    "-F",
+    "--filter-prod",
+    "-C",
+    "--dir",
+    "--prefix",
+    "--cwd",
+    "--workspace",
+}
+_PM_TOOL_BINARIES = {
+    "vitest",
+    "jest",
+    "eslint",
+    "tsc",
+    "prettier",
+    "biome",
+    "turbo",
+    "tsx",
+    "webpack",
+    "vite",
+    "playwright",
+    "mocha",
+    "rollup",
+    "esbuild",
+    "supabase",
+    "next",
+    "nx",
+}
+_PM_EXTRA_BUILTINS = {
+    "upgrade",
+    "env",
+    "setup",
+    "self-update",
+    "workspaces",
+    "workspace",
+    "down",
+    "uninstall",
+    "dist-tag",
+    "dist-tags",
+    "pm",
+    "pkg",
+    "root",
+    "bin",
+    "bugs",
+    "docs",
+    "repo",
+    "home",
+    "owner",
+    "team",
+    "star",
+    "unpublish",
+    "deprecate",
+    "licenses",
+    "completion",
+    "doctor",
+    "install-test",
+    "it",
+    "run",
+    "run-script",
+    "test",
+    "start",
+    "stop",
+    "restart",
+}
+_SCRIPT_FILE_EXT_RE = re.compile(
+    r"\.(?:[cm]?[jt]sx?|py|rb|sh|bash|json|wasm)$",
+    re.IGNORECASE,
+)
+
+
+def _split_command_segments(text: str) -> list[str]:
+    return re.split(r"&&|\|\||[;|]", text)
+
+
+def _package_script_from_tokens(tokens: list[str]) -> str | None:
+    """Return the script name invoked by a package manager command, if any."""
+    index = 0
+    saw_run = False
+    while index < len(tokens):
+        token = tokens[index]
+        if token.startswith("-") and token != "-":
+            name = token.split("=", 1)[0]
+            takes_value = name in _PM_VALUE_OPTIONS and (not saw_run or name in _PM_SCOPE_OPTIONS)
+            if "=" not in token and takes_value and index + 1 < len(tokens):
+                index += 2
+            else:
+                index += 1
+            continue
+        if token in _PM_RUN_WORDS and not saw_run:
+            saw_run = True
+            index += 1
+            continue
+        break
+    if index >= len(tokens):
+        return None
+    name = tokens[index]
+    if not saw_run:
+        lowered = name.lower()
+        if lowered in _PM_EXEC_WORDS:
+            return None
+        if lowered in _PACKAGE_BUILTINS and lowered not in {"test", "start", "stop", "restart"}:
+            return None
+        if lowered in _PM_EXTRA_BUILTINS and lowered not in {"test", "start", "stop", "restart"}:
+            return None
+        if lowered in _PM_TOOL_BINARIES:
+            return None
+    if any(tok.split("=", 1)[0] in {"-e", "--eval", "--print", "-p"} for tok in tokens[:index]):
+        # bun -e/--print evaluate inline code; the remaining words are program text.
+        return None
+    if name.startswith(("-", "~", "/", "$")) or name in {".", ".."}:
+        return None
+    if any(ch in name for ch in "<>{}[]*$|"):
+        return None
+    if "..." in name or "\u2026" in name or "YOUR_" in name or "EXAMPLE_" in name:
+        return None
+    if name.endswith(("-", ":", "/", ".")):
+        return None
+    if "/" in name and _SCRIPT_FILE_EXT_RE.search(name):
+        return None
+    if "/" in name and name.startswith("./"):
+        return None
+    if not re.match(r"^[A-Za-z_][A-Za-z0-9_:@./-]*$", name):
+        return None
+    return name
+
+
+def _package_mentions(text: str) -> Iterable[str]:
+    for segment in _split_command_segments(text):
+        for match in _PM_START_RE.finditer(segment):
+            rest = segment[match.end() :]
+            if not rest[:1].isspace():
+                # e.g. "pnpm@10.33.2" or "npm-run-all" is not a package manager invocation.
+                continue
+            tokens = []
+            for raw in rest.split():
+                if raw[:1] in ('"', "'", "\u201c", "\u2018"):
+                    # A quoted phrase (e.g. npm "markdown checker") is a search, not a script.
+                    tokens.append("\u0000")
+                    continue
+                tok = raw.strip("\"'()\u0060").rstrip(",\u0060")
+                if tok:
+                    tokens.append(tok)
+            name = _package_script_from_tokens(tokens)
+            if name is not None:
+                yield name
+
+
+# --- Path reference filtering ---------------------------------------------------------
+
+_GIT_REF_RE = re.compile(
+    r"^(?:(?:origin|upstream|remotes?)/[\w./@+-]+|refs/(?:heads|tags|remotes|pull)/.*|"
+    r"HEAD(?:[~^]\d*)*|[\w.-]+\.{2,3}[\w./-]+)$"
+)
+_EXTRA_SLASH_PHRASES = {
+    "try/except",
+    "try/catch",
+    "try/finally",
+    "if/else",
+    "async/await",
+    "stdin/stdout",
+    "stdout/stderr",
+    "stdin/stdout/stderr",
+    "get/set",
+    "serialize/deserialize",
+    "request/response",
+    "ipv4/ipv6",
+    "utf-8/ascii",
+    "utf8/ascii",
+    "arm64/amd64",
+    "amd64/arm64",
+    "x86/x64",
+    "x64/x86",
+    "macos/linux",
+    "linux/macos",
+    "windows/linux",
+    "linux/windows",
+    "prod/staging",
+    "staging/prod",
+    "dev/prod",
+    "prod/dev",
+    "light/dark",
+    "dark/light",
+    "frontend/backend",
+    "client/server",
+}
+_PLACEHOLDER_RE = re.compile(
+    r"(?:<[^>]*>|\{[^}]*\}|\[[^\]]*\]|\*|\.{3}|\u2026|(?:^|[/_.-])(?:YOUR|EXAMPLE)[_.-]"
+    r"|(?:^|/)path/to/|:|\\|\$|[^\x00-\x7f])",
+    re.IGNORECASE,
+)
+_BARE_EXT_RE = re.compile(r"^\.[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)?$")
+_NEGATED_BEFORE_RE = re.compile(
+    r"(?:\bno\b|\bwithout\b|\bnot\s+(?:use|using|have|create|need)\b|"
+    r"\b(?:doesn['\u2019]t|does\s+not|don['\u2019]t|do\s+not|never)\s+"
+    r"(?:use|uses|have|has|create|need|include|ship|contain|require)\b|"
+    r"\bavoid\s+(?:creating|adding)\b)[^.;!?]*$",
+    re.IGNORECASE,
+)
+_NEGATED_AFTER_RE = re.compile(
+    r"^[^.;!?]*?\b(?:does\s+not\s+exist|doesn['\u2019]t\s+exist|is\s+(?:absent|missing)|"
+    r"not\s+(?:present|created|needed|required)|may\s+not\s+exist|might\s+not\s+exist)\b",
+    re.IGNORECASE,
+)
+_GITHUB_CONTEXT_RE = re.compile(
+    r"(?:github\.com/|\buses:|\bgithub:|\brepositor(?:y|ies)\b|\brepos?\b|\bgithub\b|"
+    r"\bgh\s+(?:repo|api|pr|issue)|\bfork(?:s|ed)?\b|\bremote\b)",
+    re.IGNORECASE,
+)
+_PATH_LIKE_FIRST_SEGMENTS = {
+    "api",
+    "app",
+    "apps",
+    "assets",
+    "bin",
+    "build",
+    "client",
+    "cmd",
+    "config",
+    "configs",
+    "coverage",
+    "dist",
+    "doc",
+    "docs",
+    "example",
+    "examples",
+    "include",
+    "internal",
+    "lib",
+    "libs",
+    "packages",
+    "pkg",
+    "public",
+    "script",
+    "scripts",
+    "server",
+    "src",
+    "static",
+    "test",
+    "tests",
+    "tool",
+    "tools",
+    "types",
+    "typings",
+    "web",
+    "crates",
+    "components",
+    "pages",
+    "fixtures",
+    "spec",
+    "specs",
+    "e2e",
+    "styles",
+    "hooks",
+    "utils",
+    "shared",
+    "common",
+    "core",
+    "data",
+    "images",
+    "locale",
+    "locales",
+    "migrations",
+    "plugins",
+    "services",
+    "site",
+    "source",
+    "templates",
+    "themes",
+    "vendor",
+    ".github",
+    ".changeset",
+}
+_REPO_INDEX_SKIP = {
+    ".git",
+    "node_modules",
+    "dist",
+    "build",
+    "__pycache__",
+    ".venv",
+    "venv",
+    "vendor",
+}
+
+
+class RepoIndex:
+    """Lazy index of file basenames and package scripts / make targets across the repo."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self._basenames: set[str] | None = None
+        self._nested_scripts: set[str] | None = None
+        self._has_package: bool | None = None
+        self._nested_targets: set[str] | None = None
+
+    def _walk(self) -> Iterable[tuple[Path, list[str], list[str]]]:
+        for current, dirnames, filenames in os.walk(self.root, followlinks=False):
+            dirnames[:] = [d for d in dirnames if d not in _REPO_INDEX_SKIP]
+            yield Path(current), dirnames, filenames
+
+    def has_basename(self, name: str) -> bool:
+        if self._basenames is None:
+            names: set[str] = set()
+            for _current, _dirs, filenames in self._walk():
+                names.update(filenames)
+            self._basenames = names
+        return name in self._basenames
+
+    def _scan_manifests(self) -> None:
+        scripts: set[str] = set()
+        targets: set[str] = set()
+        has_package = False
+        for current, _dirs, filenames in self._walk():
+            if "package.json" in filenames:
+                has_package = True
+                found = _package_scripts(current / "package.json")
+                if found:
+                    scripts.update(found)
+            for filename in filenames:
+                if filename in ("Makefile", "makefile", "GNUmakefile") or filename.endswith(".mk"):
+                    targets.update(_make_targets(current / filename, self.root))
+        self._nested_scripts = scripts
+        self._has_package = has_package
+        self._nested_targets = targets
+
+    @property
+    def nested_scripts(self) -> set[str]:
+        if self._nested_scripts is None:
+            self._scan_manifests()
+        return self._nested_scripts or set()
+
+    @property
+    def has_any_package(self) -> bool:
+        if self._has_package is None:
+            self._scan_manifests()
+        return bool(self._has_package)
+
+    @property
+    def nested_make_targets(self) -> set[str]:
+        if self._nested_targets is None:
+            self._scan_manifests()
+        return self._nested_targets or set()
+
+
+def _is_git_ref(value: str) -> bool:
+    return bool(_GIT_REF_RE.match(value))
+
+
+def _is_placeholder(value: str) -> bool:
+    return bool(_PLACEHOLDER_RE.search(value))
+
+
+def _is_extra_slash_phrase(value: str) -> bool:
+    return value.lower() in _EXTRA_SLASH_PHRASES
+
+
+def _is_bare_extension(value: str) -> bool:
+    return bool(_BARE_EXT_RE.match(value))
+
+
+def _mention_negated(line: str, start: int, end: int, previous: str = "") -> bool:
+    before = line[:start]
+    after = line[end:]
+    # Restrict to the current clause (split on sentence punctuation followed by space).
+    before = re.split(r"[.;!?]\s", before)[-1]
+    if previous and not before.strip(" \t-*+>('`"):
+        # The mention opens the line; a negation may end the previous line.
+        before = re.split(r"[.;!?]\s", previous)[-1] + " " + before
+    return bool(_NEGATED_BEFORE_RE.search(before) or _NEGATED_AFTER_RE.search(after))
+
+
+def _is_dir(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
+
+
+def _github_repo_reference(
+    value: str, line: str, file_dir: Path, root: Path, is_link: bool
+) -> bool:
+    """Return True when a two-segment token looks like a GitHub owner/repo, not a path."""
+    if is_link or value.startswith(("./", "../")):
+        return False
+    parts = value.split("/")
+    if len(parts) != 2 or not all(parts):
+        return False
+    first, second = parts
+    if first.lower() in _PATH_LIKE_FIRST_SEGMENTS:
+        return False
+    for base in (file_dir, root):
+        if _is_dir(base / first):
+            return False
+    if "github.com/" + value in line or "`" + value + "`](http" in line:
+        return True
+    if "." in second and not _PATH_EXT_RE.search(second):
+        # Domains such as ghcr.io/owner are not local paths.
+        return True
+    if _GITHUB_CONTEXT_RE.search(line):
+        return True
+    # GitHub owners are frequently capitalised; directories in repos rarely are.
+    return any(ch.isupper() for ch in first)
+
+
 def _relative(path: Path, root: Path) -> str:
     try:
         return path.relative_to(root).as_posix()
@@ -300,25 +752,107 @@ def _merged_package_scripts(
     return merged if any_valid else None
 
 
-def _make_targets(path: Path) -> set[str]:
+_MAKE_TARGET_NAME_RE = re.compile(r"^[A-Za-z0-9_./][A-Za-z0-9_.+@/-]*$")
+_MAKE_INCLUDE_RE = re.compile(r"^(?:include|-include|sinclude)\s+(.+)$")
+_MAKE_ASSIGN_RE = re.compile(
+    r"^(?:override\s+|export\s+|private\s+)*(?:define\b|[^\s:#=]+\s*(?::=|\?=|\+=|!=|=))"
+)
+
+
+def _make_rule_targets(clean: str) -> list[str]:
+    if not clean or clean[0] in " \t":
+        return []
+    stripped = clean.strip()
+    if not stripped or stripped.startswith("#"):
+        return []
+    if _MAKE_ASSIGN_RE.match(stripped):
+        return []
+    # Find the rule separator: ':' not followed by '=' and not part of ':='.
+    sep = -1
+    for i, ch in enumerate(stripped):
+        if ch != ":":
+            continue
+        if stripped[i + 1 : i + 2] == "=":
+            return []
+        sep = i
+        break
+    if sep < 0:
+        return []
+    head = stripped[:sep].strip()
+    if not head or head.startswith("define "):
+        return []
+    names: list[str] = []
+    for word in head.split():
+        if word.startswith(".") or "%" in word or "$" in word or "=" in word:
+            continue
+        word = word.rstrip(":")
+        if _MAKE_TARGET_NAME_RE.match(word):
+            names.append(word)
+    return names
+
+
+def _make_include_paths(base_dir: Path, root: Path, spec: str) -> list[Path]:
+    paths: list[Path] = []
+    for word in spec.split():
+        word = word.strip("\"'")
+        if not word or "$" in word:
+            continue
+        candidates: list[Path] = []
+        if any(ch in word for ch in "*?["):
+            for anchor in (base_dir, root):
+                try:
+                    candidates.extend(sorted(anchor.glob(word)))
+                except (OSError, ValueError, NotImplementedError):
+                    continue
+        elif os.path.isabs(word):
+            candidates.append(Path(word))
+        else:
+            candidates.extend([base_dir / word, root / word])
+        for candidate in candidates:
+            try:
+                resolved = candidate.resolve()
+                resolved.relative_to(root.resolve())
+            except (OSError, ValueError):
+                continue
+            if resolved.is_file() and resolved not in paths:
+                paths.append(resolved)
+                if not any(ch in word for ch in "*?["):
+                    break
+    return paths
+
+
+def _make_targets(path: Path, root: Path | None = None, _seen: set[Path] | None = None) -> set[str]:
     try:
-        text = path.read_text(encoding="utf-8")
+        resolved = path.resolve()
     except OSError:
         return set()
+    seen = _seen if _seen is not None else set()
+    if resolved in seen:
+        return set()
+    seen.add(resolved)
+    base_root = root if root is not None else path.parent
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return set()
     targets: set[str] = set()
-    for line in text.splitlines():
+    joined = re.sub(r"\\\r?\n[ \t]*", " ", text)
+    for line in joined.splitlines():
+        if line.startswith("\t"):
+            continue
         clean = line.split("#", 1)[0]
-        match = re.match(r"^([A-Za-z0-9_.][A-Za-z0-9_.-]*)\s*:(?!=)", clean)
-        if match and not match.group(1).startswith("."):
-            targets.add(match.group(1))
+        include = _MAKE_INCLUDE_RE.match(clean.strip())
+        if include and not clean.startswith(" "):
+            for included in _make_include_paths(path.parent, base_root, include.group(1)):
+                targets.update(_make_targets(included, base_root, seen))
+            continue
+        targets.update(_make_rule_targets(clean))
     return targets
 
 
 def _command_mentions(text: str) -> Iterable[tuple[str, str]]:
-    for match in _PACKAGE_RE.finditer(text):
-        script = match.group(1).lower()
-        if script not in _PACKAGE_BUILTINS:
-            yield ("package", match.group(1))
+    for name in _package_mentions(text):
+        yield ("package", name)
     for match in _MAKE_RE.finditer(text):
         target = match.group(1)
         if target.lower() in _MAKE_ENGLISH:
@@ -348,6 +882,27 @@ def _in_fenced_blocks(text: str) -> tuple[list[tuple[int, str]], list[tuple[int,
     return content, code
 
 
+def _skip_path_reference(
+    value: str,
+    line: str,
+    start: int,
+    end: int,
+    file_dir: Path,
+    root: Path,
+    previous: str = "",
+) -> bool:
+    cleaned = value.split("#", 1)[0]
+    if _is_placeholder(value) or _is_bare_extension(cleaned):
+        return True
+    if cleaned.startswith(":"):
+        return True
+    if _is_git_ref(cleaned) or _is_extra_slash_phrase(cleaned):
+        return True
+    if _mention_negated(line, start, end, previous):
+        return True
+    return _github_repo_reference(cleaned, line, file_dir, root, False)
+
+
 def lint_text(
     text: str,
     *,
@@ -359,11 +914,13 @@ def lint_text(
     make_cache: dict[Path, set[str]] | None = None,
     gitignore: GitIgnore | None = None,
     disabled_rules: set[str] | None = None,
+    repo_index: RepoIndex | None = None,
 ) -> tuple[list[Issue], int]:
     """Lint one instruction file and return findings and its estimated token count."""
     issues: list[Issue] = []
     seen_findings: set[tuple[str, int, str]] = set()
     ignore = gitignore if gitignore is not None else GitIgnore(root)
+    index = repo_index if repo_index is not None else RepoIndex(root)
 
     def add(rule: str, severity: str, line: int, message: str, fix: str) -> None:
         key = (rule, line, message)
@@ -478,6 +1035,13 @@ def lint_text(
                 "Pick one style for the repository and remove the opposing rule.",
             )
 
+    previous_lines: dict[int, str] = {}
+    last_number = -10
+    last_line = ""
+    for number, line in content:
+        previous_lines[number] = last_line if number == last_number + 1 else ""
+        last_number, last_line = number, line
+
     for number, line in content:
         for match in _LINK_RE.finditer(line):
             raw_target = match.group(1).strip()
@@ -491,7 +1055,7 @@ def lint_text(
                 continue
             if target.startswith("/") or target.startswith("~"):
                 continue
-            if _path_missing(target, file_dir, root, ignore):
+            if not _is_placeholder(target) and _path_missing(target, file_dir, root, ignore):
                 add(
                     "AGL-PATH-001",
                     "error",
@@ -500,9 +1064,30 @@ def lint_text(
                     "Fix the path, restore the file, or remove the link.",
                 )
         for match in _INLINE_CODE_RE.finditer(line):
-            for token in match.group(1).split():
+            span_start = match.start(1)
+            for token_match in re.finditer(r"\S+", match.group(1)):
+                token = token_match.group(0)
                 cleaned = token.strip("\"'").rstrip(".,;:")
-                if _looks_like_path(cleaned) and _path_missing(cleaned, file_dir, root, ignore):
+                if not _looks_like_path(cleaned):
+                    continue
+                offset = span_start + token_match.start() + token.find(cleaned)
+                if _skip_path_reference(
+                    cleaned,
+                    line,
+                    offset,
+                    offset + len(cleaned),
+                    file_dir,
+                    root,
+                    previous_lines.get(number, ""),
+                ):
+                    continue
+                if _path_missing(cleaned, file_dir, root, ignore):
+                    if (
+                        "/" not in cleaned
+                        and not cleaned.startswith(".")
+                        and index.has_basename(cleaned)
+                    ):
+                        continue
                     add(
                         "AGL-PATH-001",
                         "error",
@@ -516,9 +1101,9 @@ def lint_text(
     package_scripts = _merged_package_scripts(package_files, package_cache)
     make_file = _nearest_file(file_dir, root, ("Makefile", "makefile", "GNUmakefile"))
     make_targets = (
-        make_cache.setdefault(make_file, _make_targets(make_file))
+        make_cache.setdefault(make_file, _make_targets(make_file, root))
         if make_file is not None and make_cache is not None
-        else (_make_targets(make_file) if make_file is not None else set())
+        else (_make_targets(make_file, root) if make_file is not None else set())
     )
 
     command_sources: list[tuple[int, str]] = [
@@ -529,7 +1114,17 @@ def lint_text(
     for number, text_fragment in command_sources:
         for kind, name in _command_mentions(text_fragment):
             if kind == "package":
-                if package_file is None:
+                if name in index.nested_scripts:
+                    continue
+                if package_file is None and index.has_any_package:
+                    add(
+                        "AGL-CMD-001",
+                        "error",
+                        number,
+                        f'Package script "{name}" is not defined in any package.json',
+                        "Add the script to package.json or fix the command in the instructions.",
+                    )
+                elif package_file is None:
                     add(
                         "AGL-CMD-001",
                         "error",
@@ -547,13 +1142,23 @@ def lint_text(
                         "Add the script to package.json or fix the command in the instructions.",
                     )
             elif kind == "make":
-                if make_file is None:
+                if name in make_targets or name in index.nested_make_targets:
+                    continue
+                if make_file is None and not index.nested_make_targets:
                     add(
                         "AGL-CMD-002",
                         "error",
                         number,
                         f'Make target "{name}" is referenced but no Makefile was found',
                         "Add a Makefile target or update the instructions.",
+                    )
+                elif make_file is None:
+                    add(
+                        "AGL-CMD-002",
+                        "error",
+                        number,
+                        f'Make target "{name}" is not defined in any Makefile',
+                        "Add the Makefile target or fix the command in the instructions.",
                     )
                 elif name not in make_targets:
                     add(
@@ -579,6 +1184,7 @@ def lint_files(
     package_cache: dict[Path, set[str] | None] = {}
     make_cache: dict[Path, set[str]] = {}
     gitignore = GitIgnore(root)
+    repo_index = RepoIndex(root)
     checked = 0
     for path in files:
         try:
@@ -606,6 +1212,7 @@ def lint_files(
             make_cache=make_cache,
             gitignore=gitignore,
             disabled_rules=disabled_rules,
+            repo_index=repo_index,
         )
         issues.extend(found)
         total_tokens += tokens
