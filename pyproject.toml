@@ -35,6 +35,9 @@ Repository = "https://github.com/oskerine/agentlint"
 Issues = "https://github.com/oskerine/agentlint/issues"
 Changelog = "https://github.com/oskerine/agentlint/blob/main/CHANGELOG.md"
 
+[tool.hatch.build.targets.wheel]
+packages = ["src/agentlint"]
+
 [tool.hatch.build.targets.sdist]
 include = ["src", "tests", "examples", "README.md", "CHANGELOG.md", "LICENSE", "action.yml"]
 exclude = [".venv*", "**/__pycache__"]
