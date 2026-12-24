@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from agentlint import __version__
 from agentlint.checks import lint_files, lint_text
 from agentlint.cli import main
 from agentlint.discovery import discover_files
@@ -102,6 +103,51 @@ def test_cli_json_and_fail_on_thresholds(
     assert data["summary"]["errors"] == 0 and data["summary"]["warnings"] >= 2
     assert main(["check", ".", "--format", "json", "--fail-on", "error"]) == 0
     assert main(["check", ".", "--format", "json", "--fail-on", "never"]) == 0
+
+
+def test_sarif_reports_rules_locations_and_fixes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    write(tmp_path / "docs #1/AGENTS.md", "# Rules\n# Rules\n\n`src/gone.py`\n`src/other.py`\n")
+    args = ["check", ".", "--format", "sarif"]
+    assert main([*args, "--fail-on", "never"]) == 0
+    log = json.loads(capsys.readouterr().out)
+    assert log["version"] == "2.1.0"
+    (run,) = log["runs"]
+    driver = run["tool"]["driver"]
+    assert driver["name"] == "agentlint" and driver["version"] == __version__
+    assert [rule["id"] for rule in driver["rules"]] == ["AGL-DUP-002", "AGL-PATH-001"]
+    assert [(r["ruleId"], r["level"]) for r in run["results"]] == [
+        ("AGL-DUP-002", "warning"),
+        ("AGL-PATH-001", "error"),
+        ("AGL-PATH-001", "error"),
+    ]
+    result = run["results"][1]
+    assert 'Path "src/gone.py" does not exist' in result["message"]["text"]
+    assert "Fix: Fix the path" in result["message"]["text"]
+    location = result["locations"][0]["physicalLocation"]
+    assert location["artifactLocation"]["uri"] == "docs%20%231/AGENTS.md"
+    assert location["region"]["startLine"] == 4
+    assert main([*args, "--fail-on", "error"]) == 1
+
+
+def test_sarif_clean_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    write(tmp_path / "AGENTS.md", "# Rules\n")
+    assert main(["check", ".", "--format", "sarif"]) == 0
+    run = json.loads(capsys.readouterr().out)["runs"][0]
+    assert run["tool"]["driver"]["rules"] == []
+    assert run["results"] == []
+
+
+def test_sarif_missing_path_keeps_stdout_valid(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["check", "missing-path", "--format", "sarif", "--fail-on", "never"]) == 2
+    output = capsys.readouterr()
+    assert "path not found" in output.err
+    assert json.loads(output.out)["runs"][0]["results"] == []
 
 
 def test_github_annotations_escape_properties_and_message() -> None:

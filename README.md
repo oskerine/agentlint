@@ -125,7 +125,7 @@ Keep `vendor/lib.js` for the bootstrap snippet. <!-- agentlint-disable-line AGL-
 
 ~~~bash
 agentlint check [paths...]
-  --format text|json|github     Output format (default: text; github = workflow annotations)
+  --format text|json|github|sarif  Output format (default: text)
   --max-tokens N                Per-file warning threshold (default: 2000)
   --fail-on error|warning|never Lowest severity that exits 1 (default: warning)
   --version
@@ -134,6 +134,17 @@ agentlint check [paths...]
 Exit codes: `0` clean or below `--fail-on`, `1` findings at/above `--fail-on`, `2` usage error (including a missing explicit target path). `--fail-on error` is a good CI default when you want to adopt the linter without failing on duplicate/token warnings first.
 
 JSON output has `schemaVersion`, `files`, `summary`, `findings` (`rule_id`, `severity`, `file`, `line`, `message`, `fix`) and `warnings`. `--format github` emits `::error` / `::warning` workflow commands escaping commas, colons, percent signs and newlines.
+
+### GitHub code scanning
+
+Both CLIs write SARIF 2.1.0 with file locations and suggested fixes. After checkout and installation, run these steps from the repository root in a job with `contents: read` and `security-events: write` permissions. Use `--fail-on never` so findings don't prevent the [SARIF upload](https://docs.github.com/en/code-security/code-scanning/integrating-with-code-scanning/uploading-a-sarif-file-to-github).
+
+~~~yaml
+- run: agentlint check . --format sarif --fail-on never > agentlint.sarif
+- uses: github/codeql-action/upload-sarif@v4
+  with:
+    sarif_file: agentlint.sarif
+~~~
 
 ## Examples
 

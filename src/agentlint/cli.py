@@ -13,7 +13,7 @@ from . import __version__
 from .checks import lint_files
 from .discovery import discover_files
 from .ignore import disabled_rules_from_config, load_config
-from .render import render_github, render_text, report_dict, summary_counts
+from .render import render_github, render_text, report_dict, sarif_report, summary_counts
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -35,9 +35,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--format",
-        choices=["text", "json", "github"],
+        choices=["text", "json", "github", "sarif"],
         default="text",
-        help="Output format (github emits workflow-command annotations)",
+        help="Output format (github emits workflow annotations, sarif emits SARIF 2.1.0)",
     )
     parser.add_argument(
         "--max-tokens",
@@ -91,6 +91,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             max_tokens=args.max_tokens,
         )
         print(json.dumps(report, indent=2, ensure_ascii=False))
+    elif args.format == "sarif":
+        print(json.dumps(sarif_report(issues, __version__), indent=2, ensure_ascii=False))
+        for warning in warnings:
+            print(f"warning: {warning}", file=sys.stderr)
     elif args.format == "github":
         annotations = render_github(issues)
         if annotations:
