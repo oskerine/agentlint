@@ -25,6 +25,12 @@ Install those packages (or this GitHub repository). Use the scoped names above s
 Requires Node.js 18+ for the npm package, or Python 3.10+ for the PyPI package.
 
 ~~~bash
+# Node
+npx --yes @oskerine/agentlint
+
+# Python
+uvx --from oskerine-agentlint agentlint
+
 # Node (from this GitHub repository)
 npx --yes github:oskerine/agentlint
 
@@ -34,17 +40,13 @@ uvx --from git+https://github.com/oskerine/agentlint agentlint
 # check a path and print JSON for CI dashboards
 npx --yes github:oskerine/agentlint check . --format json
 uvx --from git+https://github.com/oskerine/agentlint agentlint check . --format json
-
-# after a package release, use the scoped package names
-npx --yes @oskerine/agentlint
-uvx --from oskerine-agentlint agentlint
 ~~~
 
 With no path, `agentlint` checks the current directory recursively for `AGENTS.md`, `CLAUDE.md` and `SKILL.md` (skipping `.git`, `node_modules`, virtualenvs, build output and caches). Pass explicit files or directories to narrow the scan. Paths are relative to the current working directory. A missing explicit path is a usage error and exits `2`.
 
 ## GitHub Action
 
-Pin the action to a released tag. The current release tag is `v0.1.0`.
+Pin the action to a released tag. The current release tag is `v0.1.1`.
 
 ~~~yaml
 name: Agent instructions
@@ -56,7 +58,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: oskerine/agentlint@v0.1.0
+      - uses: oskerine/agentlint@v0.1.1
         with:
           path: .
           fail-on: error

@@ -10,6 +10,10 @@
 - Report non-UTF-8 instruction files as `AGL-IO-001` in the Node CLI as well as Python.
 - Document published package names, pin the GitHub Action example to `v0.1.0`, and add a terminal demo image.
 
+## 0.1.1 (2026-12-24)
+
+- Exclude Python bytecode (`__pycache__`, `*.pyc`) from the npm package.
+
 ## 0.1.0 (2026-12-24)
 
 First release.

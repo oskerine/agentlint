@@ -1,6 +1,6 @@
 {
   "name": "@oskerine/agentlint",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Lint AGENTS.md, CLAUDE.md and SKILL.md for broken paths, commands, duplicates, conflicting rules and token waste.",
   "license": "MIT",
   "type": "module",
@@ -9,7 +9,9 @@
   },
   "files": [
     "bin",
-    "src",
+    "src/node",
+    "!src/**/__pycache__",
+    "!src/**/*.py[cod]",
     "docs/demo.svg",
     "action.yml",
     "README.md",
