@@ -1,8 +1,8 @@
-name: agentlint
+name: 'Oskerine AgentLint — AGENTS.md & CLAUDE.md Linter'
 description: "Lint AGENTS.md, CLAUDE.md and SKILL.md files for broken paths, commands, duplicates, conflicting rules and token waste."
 author: Al Tikhonou
 branding:
-  icon: check-square
+  icon: check-circle
   color: blue
 
 inputs:
@@ -15,7 +15,7 @@ inputs:
     required: false
     default: ""
   fail-on:
-    description: "Lowest severity that fails the step: error, warning or never."
+    description: "Lowest severity that fails the step: error, warning or never (default: warning, same as the CLI)."
     required: false
     default: "warning"
   python-version:

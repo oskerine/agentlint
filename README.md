@@ -1,6 +1,8 @@
 # agentlint
 
 [![CI](https://github.com/oskerine/agentlint/actions/workflows/ci.yml/badge.svg)](https://github.com/oskerine/agentlint/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/%40oskerine%2Fagentlint)](https://www.npmjs.com/package/@oskerine/agentlint)
+[![PyPI](https://img.shields.io/pypi/v/oskerine-agentlint)](https://pypi.org/project/oskerine-agentlint/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **Lint `AGENTS.md`, `CLAUDE.md` and `SKILL.md` like code.** Broken paths, nonexistent commands, duplicated rules, contradictory instructions and token-budget waste — caught locally and in CI, with concrete fixes.
@@ -9,9 +11,9 @@ Node (`npx`) and Python (`uvx`) implementations share the same rule IDs and chec
 
 ![agentlint terminal output for examples/bad](docs/demo.svg)
 
-## Why agentlint
+## How this differs from other agentlint projects
 
-agentlint is a **zero-dependency dual Python/Node static linter** plus a GitHub Action. It runs deterministic, repo-aware checks against instruction files: missing paths, package scripts, Make targets, duplicate headings, conflicting rules and token budget. Checks stay local: no model calls, no command execution, and no account required.
+agentlint runs **deterministic, repo-aware static checks against the actual files on disk**. It resolves every path an instruction file references, and verifies that referenced `package.json` scripts and `Makefile` targets really exist in the repository. It also catches duplicate and contradictory rules and token-budget waste. It ships as a **zero-dependency CLI** (Node and Python) **plus a GitHub Action**, and needs no API keys, accounts or model calls.
 
 Published package names:
 
@@ -46,7 +48,7 @@ With no path, `agentlint` checks the current directory recursively for `AGENTS.m
 
 ## GitHub Action
 
-Pin the action to a released tag. The current release tag is `v0.1.1`.
+Pin the action to a released tag: `v1` tracks the latest `v1.x` release, and `v0.1.1` pins that exact version.
 
 ~~~yaml
 name: Agent instructions
@@ -61,11 +63,11 @@ jobs:
       - uses: oskerine/agentlint@v0.1.1
         with:
           path: .
-          fail-on: error
+          fail-on: warning   # action default: warnings and errors fail the step
           args: --max-tokens 3000
 ~~~
 
-The composite action sets up Python, installs the package bundled with the action (or `version` from PyPI), and runs it with `--format github`, so findings appear as file/line annotations in the job log. Inputs: `path`, `args`, `fail-on`, `version`, `python-version`. For unreleased commits on `main`, pin to a commit SHA instead of a tag.
+The composite action sets up Python, installs the package bundled with the action (or `version` from PyPI), and runs it with `--format github`, so findings appear as file/line annotations in the job log. Inputs: `path`, `args`, `fail-on`, `version`, `python-version`. `fail-on` defaults to `warning` (the same default as the CLI), so warnings and errors fail the step; set `fail-on: error` to fail only on errors, or `fail-on: never` to report without failing. For unreleased commits on `main`, pin to a commit SHA instead of a tag.
 
 ## What it checks
 
