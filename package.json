@@ -1,0 +1,43 @@
+{
+  "name": "@oskerine/agentlint",
+  "version": "0.1.0",
+  "description": "Lint AGENTS.md, CLAUDE.md and SKILL.md for broken paths, commands, duplicates, conflicting rules and token waste.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "agentlint": "bin/agentlint.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "docs/demo.svg",
+    "action.yml",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "agents.md",
+    "claude.md",
+    "skill.md",
+    "lint",
+    "ai",
+    "codex",
+    "claude-code",
+    "developer-tools"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/oskerine/agentlint.git"
+  },
+  "bugs": {
+    "url": "https://github.com/oskerine/agentlint/issues"
+  },
+  "homepage": "https://github.com/oskerine/agentlint#readme"
+}

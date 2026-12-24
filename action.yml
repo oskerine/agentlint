@@ -1,0 +1,61 @@
+name: agentlint
+description: "Lint AGENTS.md, CLAUDE.md and SKILL.md files for broken paths, commands, duplicates, conflicting rules and token waste."
+author: Al Tikhonou
+branding:
+  icon: check-square
+  color: blue
+
+inputs:
+  path:
+    description: "File or directory to lint (default: repository root)."
+    required: false
+    default: "."
+  args:
+    description: "Extra arguments passed to agentlint check, for example --max-tokens 3000."
+    required: false
+    default: ""
+  fail-on:
+    description: "Lowest severity that fails the step: error, warning or never."
+    required: false
+    default: "warning"
+  python-version:
+    description: "Python version used to run agentlint."
+    required: false
+    default: "3.12"
+  version:
+    description: "oskerine-agentlint version to install from PyPI. Empty installs the package bundled with this action."
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v7
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install agentlint
+      shell: bash
+      env:
+        AGENTLINT_VERSION: ${{ inputs.version }}
+      run: |
+        if [ -n "${AGENTLINT_VERSION}" ]; then
+          python -m pip install --quiet "oskerine-agentlint==${AGENTLINT_VERSION}"
+        else
+          python -m pip install --quiet "${GITHUB_ACTION_PATH}"
+        fi
+
+    - name: Run agentlint
+      shell: bash
+      env:
+        AGENTLINT_PATH: ${{ inputs.path }}
+        AGENTLINT_EXTRA_ARGS: ${{ inputs.args }}
+        AGENTLINT_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        args=(check "${AGENTLINT_PATH}" --format github --fail-on "${AGENTLINT_FAIL_ON}")
+        if [ -n "${AGENTLINT_EXTRA_ARGS}" ]; then
+          read -r -a extra <<< "${AGENTLINT_EXTRA_ARGS}"
+          args+=("${extra[@]}")
+        fi
+        agentlint "${args[@]}"

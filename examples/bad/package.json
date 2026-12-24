@@ -1,0 +1,7 @@
+{
+  "name": "agentlint-bad-example",
+  "private": true,
+  "scripts": {
+    "test": "echo ok"
+  }
+}
