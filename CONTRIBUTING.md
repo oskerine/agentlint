@@ -13,7 +13,7 @@ ruff format --check .
 mypy src
 ```
 
-The Python package lives in `src/agentlint`, the Node implementation in `src/node` and `bin/agentlint.mjs`. Keep both implementations aligned on rule IDs, severity and report fields.
+The Python package lives in `src/agentlint`, the Node implementation in `src/node` and `bin/agentlint.mjs`. Keep both implementations aligned on rule IDs, severity, report fields and ignore/suppression behavior.
 
 ## Adding a rule
 

@@ -121,3 +121,116 @@ test('direct lintText reports relative file', () => {
 	assert.ok(result.tokens > 0);
 	assert.ok(result.issues.some((issue) => issue.file === 'AGENTS.md'));
 });
+
+test('English make phrases are not treated as targets', () => {
+	const root = tempDir();
+	write(path.join(root, 'AGENTS.md'), '# Rules\n\nUse `make sure` tests pass and `make it` clear.\n\n```bash\nmake test\n```\n');
+	write(path.join(root, 'Makefile'), 'lint:\n\techo ok\n');
+	const { files } = discoverFiles([root]);
+	const { issues } = lintFiles(files, { root });
+	const messages = issues.map((issue) => issue.message);
+	assert.ok(!messages.some((message) => message.includes('Make target "sure"')));
+	assert.ok(!messages.some((message) => message.includes('Make target "it"')));
+	assert.ok(messages.some((message) => message.includes('Make target "test"')));
+});
+
+test('slash phrases and generated paths are not missing files', () => {
+	const root = tempDir();
+	write(
+		path.join(root, 'AGENTS.md'),
+		'# Rules\n\nSupport `and/or`, `read/write`, and `CI/CD`.\nSee `dist/index.js`, `coverage/lcov.info` and `artifacts/out.js`.\nKeep `src/missing.py`.\n',
+	);
+	write(path.join(root, '.gitignore'), 'artifacts/\n');
+	const { files } = discoverFiles([root]);
+	const { issues } = lintFiles(files, { root });
+	const messages = issues.map((issue) => issue.message);
+	assert.ok(!messages.some((message) => message.includes('and/or')));
+	assert.ok(!messages.some((message) => message.includes('read/write')));
+	assert.ok(!messages.some((message) => message.includes('CI/CD')));
+	assert.ok(!messages.some((message) => message.includes('dist/index.js')));
+	assert.ok(!messages.some((message) => message.includes('coverage/lcov.info')));
+	assert.ok(!messages.some((message) => message.includes('artifacts/out.js')));
+	assert.ok(messages.some((message) => message.includes('src/missing.py')));
+});
+
+test('negated style rules are consistent', () => {
+	const root = tempDir();
+	write(path.join(root, 'AGENTS.md'), '# Rules\n\n- Never use tabs for indentation.\n- Use spaces for indentation.\n');
+	let { files } = discoverFiles([root]);
+	let { issues } = lintFiles(files, { root });
+	assert.ok(!issues.some((issue) => issue.rule_id === 'AGL-CONFLICT-001'));
+
+	write(path.join(root, 'CLAUDE.md'), '# Rules\n\n- Use tabs for indentation.\n- Use spaces for indentation.\n');
+	({ files } = discoverFiles([path.join(root, 'CLAUDE.md')]));
+	({ issues } = lintFiles(files, { root }));
+	assert.ok(issues.some((issue) => issue.rule_id === 'AGL-CONFLICT-001'));
+});
+
+test('duplicate headings are scoped by parent section', () => {
+	const root = tempDir();
+	write(path.join(root, 'AGENTS.md'), '# Backend\n## Testing\nRun backend tests.\n\n# Frontend\n## Testing\nRun frontend tests.\n');
+	let { files } = discoverFiles([root]);
+	let { issues } = lintFiles(files, { root });
+	assert.ok(!issues.some((issue) => issue.rule_id === 'AGL-DUP-002'));
+
+	write(path.join(root, 'CLAUDE.md'), '# Backend\n## Testing\nOne.\n## Testing\nTwo.\n');
+	({ files } = discoverFiles([path.join(root, 'CLAUDE.md')]));
+	({ issues } = lintFiles(files, { root }));
+	assert.ok(issues.some((issue) => issue.rule_id === 'AGL-DUP-002'));
+});
+
+test('inline comments and config can suppress findings', () => {
+	const root = tempDir();
+	write(
+		path.join(root, 'AGENTS.md'),
+		'# Rules\n\n<!-- agentlint-disable-next-line AGL-PATH-001 -->\nSee `src/missing.py`.\nSee `src/also-missing.py`. <!-- agentlint-disable-line AGL-PATH-001 -->\n<!-- agentlint-disable AGL-CMD-001 -->\nRun `npm run missing-script`.\n<!-- agentlint-enable AGL-CMD-001 -->\nStill `src/visible-missing.py`.\n',
+	);
+	write(path.join(root, 'package.json'), JSON.stringify({ scripts: { test: 'pytest' } }));
+	const { files } = discoverFiles([path.join(root, 'AGENTS.md')]);
+	let { issues } = lintFiles(files, { root });
+	let messages = issues.map((issue) => issue.message);
+	assert.ok(!messages.some((message) => message.includes('src/missing.py')));
+	assert.ok(!messages.some((message) => message.includes('src/also-missing.py')));
+	assert.ok(!messages.some((message) => message.includes('missing-script')));
+	assert.ok(messages.some((message) => message.includes('src/visible-missing.py')));
+
+	({ issues } = lintFiles(files, { root, disabledRules: new Set(['AGL-PATH-001']) }));
+	assert.ok(!issues.some((issue) => issue.rule_id === 'AGL-PATH-001'));
+});
+
+test('CLI missing path exits 2', () => {
+	const root = tempDir();
+	const result = spawnSync(process.execPath, [bin, 'check', 'does-not-exist'], { cwd: root, encoding: 'utf8' });
+	assert.equal(result.status, 2, result.stderr);
+	assert.match(result.stdout, /path not found/);
+});
+
+test('CLI config disables rules', () => {
+	const root = tempDir();
+	write(path.join(root, 'AGENTS.md'), '# Rules\n\nSee `src/missing.py`.\n');
+	write(path.join(root, '.agentlint.json'), JSON.stringify({ disable: ['AGL-PATH-001'] }));
+	const result = spawnSync(process.execPath, [bin, 'check', '.', '--format', 'json'], { cwd: root, encoding: 'utf8' });
+	assert.equal(result.status, 0, result.stderr);
+	const data = JSON.parse(result.stdout);
+	assert.equal(data.summary.findings, 0);
+});
+
+test('monorepo walks up to root package scripts', () => {
+	const root = tempDir();
+	write(path.join(root, 'package.json'), JSON.stringify({ scripts: { build: 'echo root' } }));
+	write(path.join(root, 'packages', 'api', 'package.json'), JSON.stringify({ scripts: { test: 'echo' } }));
+	write(path.join(root, 'packages', 'api', 'CLAUDE.md'), 'Run `npm run build`.\n');
+	const { files } = discoverFiles([path.join(root, 'packages', 'api', 'CLAUDE.md')]);
+	const { issues } = lintFiles(files, { root });
+	assert.deepEqual(issues, []);
+});
+
+test('non-UTF-8 instruction files are AGL-IO-001', () => {
+	const root = tempDir();
+	const file = path.join(root, 'AGENTS.md');
+	fs.writeFileSync(file, Buffer.from([0x23, 0x20, 0x52, 0x0a, 0xff, 0xfe, 0x0a]));
+	const { files } = discoverFiles([file]);
+	const { issues, filesChecked } = lintFiles(files, { root });
+	assert.equal(filesChecked, 0);
+	assert.deepEqual(issues.map((issue) => issue.rule_id), ['AGL-IO-001']);
+});

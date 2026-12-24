@@ -12,6 +12,7 @@ from typing import Any
 from . import __version__
 from .checks import lint_files
 from .discovery import discover_files
+from .ignore import disabled_rules_from_config, load_config
 from .render import render_github, render_text, report_dict, summary_counts
 
 
@@ -69,7 +70,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     root = Path.cwd().resolve()
     paths = args.paths or ["."]
     files, warnings = discover_files(paths)
-    issues, total_tokens, checked = lint_files(files, root=root, max_tokens=args.max_tokens)
+    missing_paths = [warning for warning in warnings if warning.startswith("path not found:")]
+    config = load_config(root)
+    issues, total_tokens, checked = lint_files(
+        files,
+        root=root,
+        max_tokens=args.max_tokens,
+        disabled_rules=disabled_rules_from_config(config),
+    )
     issues.sort(key=lambda issue: (issue.file.lower(), issue.line, issue.rule_id, issue.message))
     display_files = [_display(path, root) for path in files]
     counts = summary_counts(issues)
@@ -101,6 +109,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 warnings=warnings,
             )
         )
+    if missing_paths:
+        return 2
     if args.fail_on == "never":
         return 0
     if args.fail_on == "error":

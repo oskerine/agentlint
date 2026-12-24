@@ -8,7 +8,9 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from urllib.parse import unquote
 
+from .ignore import GitIgnore, is_generated_or_ignored, is_slash_phrase
 from .models import Issue
+from .suppress import apply_suppressions
 from .tokens import estimate_tokens
 
 _LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
@@ -100,6 +102,65 @@ _STYLE_PAIRS = (
         re.compile(r"\b(?:use|prefer)\s+double\s+quotes?\b", re.I),
     ),
 )
+_MAKE_ENGLISH = {
+    "a",
+    "about",
+    "an",
+    "any",
+    "available",
+    "better",
+    "best",
+    "certain",
+    "change",
+    "changes",
+    "clear",
+    "each",
+    "easier",
+    "easy",
+    "every",
+    "for",
+    "from",
+    "good",
+    "her",
+    "him",
+    "his",
+    "into",
+    "it",
+    "its",
+    "less",
+    "me",
+    "more",
+    "my",
+    "no",
+    "of",
+    "our",
+    "out",
+    "over",
+    "possible",
+    "progress",
+    "sense",
+    "some",
+    "sure",
+    "surely",
+    "that",
+    "the",
+    "their",
+    "them",
+    "these",
+    "this",
+    "those",
+    "to",
+    "up",
+    "us",
+    "use",
+    "with",
+    "you",
+    "your",
+}
+_NEGATION_RE = re.compile(
+    r"\b(?:never|avoid|don't|do\s+not|must\s+not|should\s+not|cannot|can't)\b",
+    re.I,
+)
 
 
 def _relative(path: Path, root: Path) -> str:
@@ -127,6 +188,11 @@ def _plain(line: str) -> str:
     return re.sub(r"[*_`]", "", _strip_bullet(line)).strip()
 
 
+def _style_polarity(plain: str, match: re.Match[str]) -> str:
+    prefix = plain[: match.start()]
+    return "neg" if _NEGATION_RE.search(prefix) else "pos"
+
+
 def _directive(line: str) -> tuple[str, str] | None:
     plain = _plain(line)
     match = _DIRECTIVE_RE.match(plain)
@@ -152,6 +218,8 @@ def _looks_like_path(token: str) -> bool:
     value = re.sub(r":\d+(?:-\d+)?$", "", value)
     if not value:
         return False
+    if is_slash_phrase(value):
+        return False
     if value.startswith(("./", "../")):
         return True
     if "/" in value and not value.endswith("/"):
@@ -172,6 +240,12 @@ def _target_exists(token: str, file_dir: Path, root: Path) -> bool:
         except OSError:
             continue
     return False
+
+
+def _path_missing(token: str, file_dir: Path, root: Path, gitignore: GitIgnore) -> bool:
+    if _target_exists(token, file_dir, root):
+        return False
+    return not is_generated_or_ignored(token, file_dir, root, gitignore)
 
 
 def _nearest_file(start: Path, root: Path, names: Sequence[str]) -> Path | None:
@@ -196,6 +270,36 @@ def _package_scripts(path: Path) -> set[str] | None:
     return set(scripts) if isinstance(scripts, dict) else set()
 
 
+def _ancestor_package_files(start: Path, root: Path) -> list[Path]:
+    files: list[Path] = []
+    current = start
+    while True:
+        candidate = current / "package.json"
+        if candidate.is_file():
+            files.append(candidate)
+        if current == root or current.parent == current:
+            break
+        current = current.parent
+    return files
+
+
+def _merged_package_scripts(
+    files: Sequence[Path], cache: dict[Path, set[str] | None] | None
+) -> set[str] | None:
+    merged: set[str] = set()
+    any_valid = False
+    for package_file in files:
+        if cache is not None:
+            scripts = cache.setdefault(package_file, _package_scripts(package_file))
+        else:
+            scripts = _package_scripts(package_file)
+        if scripts is None:
+            continue
+        any_valid = True
+        merged.update(scripts)
+    return merged if any_valid else None
+
+
 def _make_targets(path: Path) -> set[str]:
     try:
         text = path.read_text(encoding="utf-8")
@@ -216,7 +320,10 @@ def _command_mentions(text: str) -> Iterable[tuple[str, str]]:
         if script not in _PACKAGE_BUILTINS:
             yield ("package", match.group(1))
     for match in _MAKE_RE.finditer(text):
-        yield ("make", match.group(1))
+        target = match.group(1)
+        if target.lower() in _MAKE_ENGLISH:
+            continue
+        yield ("make", target)
 
 
 def _in_fenced_blocks(text: str) -> tuple[list[tuple[int, str]], list[tuple[int, str, str]]]:
@@ -250,10 +357,13 @@ def lint_text(
     max_tokens: int = 2000,
     package_cache: dict[Path, set[str] | None] | None = None,
     make_cache: dict[Path, set[str]] | None = None,
+    gitignore: GitIgnore | None = None,
+    disabled_rules: set[str] | None = None,
 ) -> tuple[list[Issue], int]:
     """Lint one instruction file and return findings and its estimated token count."""
     issues: list[Issue] = []
     seen_findings: set[tuple[str, int, str]] = set()
+    ignore = gitignore if gitignore is not None else GitIgnore(root)
 
     def add(rule: str, severity: str, line: int, message: str, fix: str) -> None:
         key = (rule, line, message)
@@ -273,27 +383,34 @@ def lint_text(
             "Move details into linked docs or remove repeated instructions.",
         )
 
-    seen_headings: dict[str, int] = {}
+    seen_headings: dict[tuple[tuple[str, ...], str], int] = {}
+    heading_stack: list[tuple[int, str]] = []
     seen_lines: dict[str, int] = {}
     directives: dict[str, list[tuple[str, int, str]]] = {}
-    style_mentions: dict[str, list[tuple[int, str]]] = {}
+    style_mentions: dict[str, list[tuple[int, str, str]]] = {}
 
     for number, line in content:
         stripped = line.strip()
         heading = _HEADING_RE.match(stripped)
         if heading:
+            level = len(heading.group(1))
             title = re.sub(r"\s+", " ", heading.group(2)).strip().lower().rstrip(" :")
-            if title in seen_headings:
+            while heading_stack and heading_stack[-1][0] >= level:
+                heading_stack.pop()
+            parent = tuple(item[1] for item in heading_stack)
+            key = (parent, title)
+            if key in seen_headings:
                 add(
                     "AGL-DUP-002",
                     "warning",
                     number,
                     f'Duplicate heading "{heading.group(2).strip()}" '
-                    f"(first on line {seen_headings[title]})",
+                    f"(first on line {seen_headings[key]})",
                     "Merge the repeated section or give it a distinct heading.",
                 )
             else:
-                seen_headings[title] = number
+                seen_headings[key] = number
+            heading_stack.append((level, title))
             continue
         if not stripped or stripped.startswith("|") or stripped.startswith("<!--"):
             continue
@@ -316,10 +433,16 @@ def lint_text(
             directives.setdefault(rest, []).append((polarity, number, _plain(line)))
         plain = _plain(line)
         for first_topic, second_topic, first_re, second_re in _STYLE_PAIRS:
-            if first_re.search(plain):
-                style_mentions.setdefault(first_topic, []).append((number, plain))
-            if second_re.search(plain):
-                style_mentions.setdefault(second_topic, []).append((number, plain))
+            first_match = first_re.search(plain)
+            if first_match:
+                style_mentions.setdefault(first_topic, []).append(
+                    (number, plain, _style_polarity(plain, first_match))
+                )
+            second_match = second_re.search(plain)
+            if second_match:
+                style_mentions.setdefault(second_topic, []).append(
+                    (number, plain, _style_polarity(plain, second_match))
+                )
 
     for _rest, entries in directives.items():
         first = entries[0]
@@ -337,9 +460,15 @@ def lint_text(
     for first_topic, second_topic, _first_re, _second_re in _STYLE_PAIRS:
         first_entries = style_mentions.get(first_topic, [])
         second_entries = style_mentions.get(second_topic, [])
-        if first_entries and second_entries:
-            first_line, _ = first_entries[0]
-            second_line, second_text = second_entries[0]
+        conflict: tuple[int, str, int] | None = None
+        for polarity in ("pos", "neg"):
+            first_hit = next((entry for entry in first_entries if entry[2] == polarity), None)
+            second_hit = next((entry for entry in second_entries if entry[2] == polarity), None)
+            if first_hit and second_hit:
+                conflict = (first_hit[0], second_hit[1], second_hit[0])
+                break
+        if conflict is not None:
+            first_line, second_text, second_line = conflict
             add(
                 "AGL-CONFLICT-001",
                 "error",
@@ -362,7 +491,7 @@ def lint_text(
                 continue
             if target.startswith("/") or target.startswith("~"):
                 continue
-            if not _target_exists(target, file_dir, root):
+            if _path_missing(target, file_dir, root, ignore):
                 add(
                     "AGL-PATH-001",
                     "error",
@@ -373,7 +502,7 @@ def lint_text(
         for match in _INLINE_CODE_RE.finditer(line):
             for token in match.group(1).split():
                 cleaned = token.strip("\"'").rstrip(".,;:")
-                if _looks_like_path(cleaned) and not _target_exists(cleaned, file_dir, root):
+                if _looks_like_path(cleaned) and _path_missing(cleaned, file_dir, root, ignore):
                     add(
                         "AGL-PATH-001",
                         "error",
@@ -382,12 +511,9 @@ def lint_text(
                         "Fix the path, restore the file, or remove the reference.",
                     )
 
-    package_file = _nearest_file(file_dir, root, ("package.json",))
-    package_scripts = (
-        package_cache.setdefault(package_file, _package_scripts(package_file))
-        if package_file is not None and package_cache is not None
-        else (_package_scripts(package_file) if package_file is not None else None)
-    )
+    package_files = _ancestor_package_files(file_dir, root)
+    package_file = package_files[0] if package_files else None
+    package_scripts = _merged_package_scripts(package_files, package_cache)
     make_file = _nearest_file(file_dir, root, ("Makefile", "makefile", "GNUmakefile"))
     make_targets = (
         make_cache.setdefault(make_file, _make_targets(make_file))
@@ -437,17 +563,22 @@ def lint_text(
                         f'Make target "{name}" is not defined in {_relative(make_file, root)}',
                         "Add the Makefile target or fix the command in the instructions.",
                     )
-    return issues, tokens
+    return apply_suppressions(text, issues, disabled_rules=disabled_rules), tokens
 
 
 def lint_files(
-    files: Sequence[Path], *, root: Path, max_tokens: int = 2000
+    files: Sequence[Path],
+    *,
+    root: Path,
+    max_tokens: int = 2000,
+    disabled_rules: set[str] | None = None,
 ) -> tuple[list[Issue], int, int]:
     """Lint all discovered files; returns (issues, total_tokens, files_checked)."""
     issues: list[Issue] = []
     total_tokens = 0
     package_cache: dict[Path, set[str] | None] = {}
     make_cache: dict[Path, set[str]] = {}
+    gitignore = GitIgnore(root)
     checked = 0
     for path in files:
         try:
@@ -473,6 +604,8 @@ def lint_files(
             max_tokens=max_tokens,
             package_cache=package_cache,
             make_cache=make_cache,
+            gitignore=gitignore,
+            disabled_rules=disabled_rules,
         )
         issues.extend(found)
         total_tokens += tokens

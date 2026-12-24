@@ -4,6 +4,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { lintFiles } from '../src/node/checks.mjs';
 import { discoverFiles } from '../src/node/discovery.mjs';
+import { disabledRulesFromConfig, loadConfig } from '../src/node/ignore.mjs';
 import { renderGithub, renderText, reportDict } from '../src/node/render.mjs';
 
 const VERSION = '0.1.0';
@@ -73,9 +74,12 @@ const options = parseArgs(process.argv.slice(2));
 const root = process.cwd();
 try {
 	const { files, warnings } = discoverFiles(options.paths);
+	const missingPaths = warnings.filter((warning) => warning.startsWith('path not found:'));
+	const config = loadConfig(root);
 	const { issues, totalTokens, filesChecked } = lintFiles(files, {
 		root,
 		maxTokens: options.maxTokens,
+		disabledRules: disabledRulesFromConfig(config),
 	});
 	issues.sort((a, b) => {
 		const byFile = a.file.toLowerCase().localeCompare(b.file.toLowerCase());
@@ -118,7 +122,8 @@ try {
 			renderText(issues, { filesChecked, totalTokens, warnings }) + '\n',
 		);
 	}
-	if (options.failOn === 'warning') process.exitCode = c.findings ? 1 : 0;
+	if (missingPaths.length) process.exitCode = 2;
+	else if (options.failOn === 'warning') process.exitCode = c.findings ? 1 : 0;
 	else if (options.failOn === 'error') process.exitCode = c.errors ? 1 : 0;
 	else process.exitCode = 0;
 } catch (error) {

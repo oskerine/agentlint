@@ -1,6 +1,8 @@
 /** Lint rules for AGENTS.md, CLAUDE.md and SKILL.md files. */
 import fs from 'node:fs';
 import path from 'node:path';
+import { GitIgnore, isGeneratedOrIgnored, isSlashPhrase } from './ignore.mjs';
+import { applySuppressions } from './suppress.mjs';
 
 const LINK_RE = /!?\[[^\]]*\]\(([^)]+)\)/g;
 const INLINE_CODE_RE = /`([^`\n]+)`/g;
@@ -35,6 +37,14 @@ const STYLE_PAIRS = [
 		/\b(?:use|prefer)\s+double\s+quotes?\b/i,
 	],
 ];
+const MAKE_ENGLISH = new Set([
+	'a', 'about', 'an', 'any', 'available', 'better', 'best', 'certain', 'change', 'changes',
+	'clear', 'each', 'easier', 'easy', 'every', 'for', 'from', 'good', 'her', 'him', 'his',
+	'into', 'it', 'its', 'less', 'me', 'more', 'my', 'no', 'of', 'our', 'out', 'over',
+	'possible', 'progress', 'sense', 'some', 'sure', 'surely', 'that', 'the', 'their', 'them',
+	'these', 'this', 'those', 'to', 'up', 'us', 'use', 'with', 'you', 'your',
+]);
+const NEGATION_RE = /\b(?:never|avoid|don't|do\s+not|must\s+not|should\s+not|cannot|can't)\b/i;
 
 function displayPath(file, root) {
 	const relative = path.relative(root, file);
@@ -61,6 +71,11 @@ function plain(line) {
 	return stripBullet(line).replace(/[*_`]/g, '').trim();
 }
 
+function stylePolarity(plainText, match) {
+	const prefix = plainText.slice(0, match.index);
+	return NEGATION_RE.test(prefix) ? 'neg' : 'pos';
+}
+
 function directive(line) {
 	const text = plain(line);
 	const match = DIRECTIVE_RE.exec(text);
@@ -80,6 +95,7 @@ function looksLikePath(token) {
 	if (value.startsWith('~') || value.startsWith('/') || value.startsWith('-')) return false;
 	value = value.replace(/:\d+(?:-\d+)?$/, '');
 	if (!value) return false;
+	if (isSlashPhrase(value)) return false;
 	if (value.startsWith('./') || value.startsWith('../')) return true;
 	if (value.includes('/') && !value.endsWith('/')) return true;
 	return PATH_EXT_RE.test(value);
@@ -102,6 +118,11 @@ function targetExists(token, fileDir, root) {
 		}
 	}
 	return false;
+}
+
+function pathMissing(token, fileDir, root, gitignore) {
+	if (targetExists(token, fileDir, root)) return false;
+	return !isGeneratedOrIgnored(token, fileDir, root, gitignore);
 }
 
 function nearestFile(start, root, names) {
@@ -133,11 +154,45 @@ function packageScripts(file) {
 	}
 }
 
+function ancestorPackageFiles(start, root) {
+	const files = [];
+	let current = start;
+	for (;;) {
+		const candidate = path.join(current, 'package.json');
+		try {
+			if (fs.statSync(candidate).isFile()) files.push(candidate);
+		} catch {
+			/* keep looking */
+		}
+		if (current === root || path.dirname(current) === current) break;
+		current = path.dirname(current);
+	}
+	return files;
+}
+
+function mergedPackageScripts(files, cache) {
+	const merged = new Set();
+	let anyValid = false;
+	for (const file of files) {
+		if (!cache.has(file)) cache.set(file, packageScripts(file));
+		const scripts = cache.get(file);
+		if (scripts === null) continue;
+		anyValid = true;
+		for (const script of scripts) merged.add(script);
+	}
+	return anyValid ? merged : null;
+}
+
+function readUtf8(file) {
+	const buffer = fs.readFileSync(file);
+	return new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+}
+
 function makeTargets(file) {
 	let targets = new Set();
 	let text;
 	try {
-		text = fs.readFileSync(file, 'utf8');
+		text = readUtf8(file);
 	} catch {
 		return targets;
 	}
@@ -157,7 +212,10 @@ function* commandMentions(text) {
 		if (!PACKAGE_BUILTINS.has(script)) yield ['package', match[1]];
 	}
 	const makeRe = new RegExp(MAKE_RE.source, 'g');
-	while ((match = makeRe.exec(text)) !== null) yield ['make', match[1]];
+	while ((match = makeRe.exec(text)) !== null) {
+		if (MAKE_ENGLISH.has(match[1].toLowerCase())) continue;
+		yield ['make', match[1]];
+	}
 }
 
 function splitFencedBlocks(text) {
@@ -187,10 +245,20 @@ function splitFencedBlocks(text) {
 
 export function lintText(
 	text,
-	{ displayPath: shown = '', fileDir, root, maxTokens = 2000, packageCache = new Map(), makeCache = new Map() } = {},
+	{
+		displayPath: shown = '',
+		fileDir,
+		root,
+		maxTokens = 2000,
+		packageCache = new Map(),
+		makeCache = new Map(),
+		gitignore = null,
+		disabledRules = new Set(),
+	} = {},
 ) {
 	const issues = [];
 	const seen = new Set();
+	const ignore = gitignore || new GitIgnore(root);
 	const add = (ruleId, severity, line, message, fix) => {
 		const key = `${ruleId}\0${line}\0${message}`;
 		if (seen.has(key)) return;
@@ -203,6 +271,7 @@ export function lintText(
 		add('AGL-TOKEN-001', 'warning', 1, `File is about ${tokens} tokens, above the ${maxTokens}-token budget`, 'Move details into linked docs or remove repeated instructions.');
 	}
 	const seenHeadings = new Map();
+	const headingStack = [];
 	const seenLines = new Map();
 	const directives = new Map();
 	const styleMentions = new Map();
@@ -211,10 +280,15 @@ export function lintText(
 		const stripped = line.trim();
 		const heading = HEADING_RE.exec(stripped);
 		if (heading) {
+			const level = heading[1].length;
 			const title = heading[2].replace(/\s+/g, ' ').trim().toLowerCase().replace(/[ :]+$/, '');
-			if (seenHeadings.has(title)) {
-				add('AGL-DUP-002', 'warning', number, `Duplicate heading "${heading[2].trim()}" (first on line ${seenHeadings.get(title)})`, 'Merge the repeated section or give it a distinct heading.');
-			} else seenHeadings.set(title, number);
+			while (headingStack.length && headingStack[headingStack.length - 1][0] >= level) headingStack.pop();
+			const parent = headingStack.map((item) => item[1]).join('\0');
+			const key = `${parent}\0${title}`;
+			if (seenHeadings.has(key)) {
+				add('AGL-DUP-002', 'warning', number, `Duplicate heading "${heading[2].trim()}" (first on line ${seenHeadings.get(key)})`, 'Merge the repeated section or give it a distinct heading.');
+			} else seenHeadings.set(key, number);
+			headingStack.push([level, title]);
 			continue;
 		}
 		if (!stripped || stripped.startsWith('|') || stripped.startsWith('<!--')) continue;
@@ -232,13 +306,15 @@ export function lintText(
 		}
 		const textPlain = plain(line);
 		for (const [firstTopic, secondTopic, firstRe, secondRe] of STYLE_PAIRS) {
-			if (firstRe.test(textPlain)) {
+			const firstMatch = firstRe.exec(textPlain);
+			if (firstMatch) {
 				if (!styleMentions.has(firstTopic)) styleMentions.set(firstTopic, []);
-				styleMentions.get(firstTopic).push([number, textPlain]);
+				styleMentions.get(firstTopic).push([number, textPlain, stylePolarity(textPlain, firstMatch)]);
 			}
-			if (secondRe.test(textPlain)) {
+			const secondMatch = secondRe.exec(textPlain);
+			if (secondMatch) {
 				if (!styleMentions.has(secondTopic)) styleMentions.set(secondTopic, []);
-				styleMentions.get(secondTopic).push([number, textPlain]);
+				styleMentions.get(secondTopic).push([number, textPlain, stylePolarity(textPlain, secondMatch)]);
 			}
 		}
 	}
@@ -255,9 +331,17 @@ export function lintText(
 	for (const [firstTopic, secondTopic] of STYLE_PAIRS) {
 		const firstEntries = styleMentions.get(firstTopic) || [];
 		const secondEntries = styleMentions.get(secondTopic) || [];
-		if (firstEntries.length && secondEntries.length) {
-			const [firstLine] = firstEntries[0];
-			const [secondLine, secondText] = secondEntries[0];
+		let conflict = null;
+		for (const polarity of ['pos', 'neg']) {
+			const firstHit = firstEntries.find((entry) => entry[2] === polarity);
+			const secondHit = secondEntries.find((entry) => entry[2] === polarity);
+			if (firstHit && secondHit) {
+				conflict = [firstHit[0], secondHit[1], secondHit[0]];
+				break;
+			}
+		}
+		if (conflict) {
+			const [firstLine, secondText, secondLine] = conflict;
 			add('AGL-CONFLICT-001', 'error', secondLine, `Conflicting style rule "${secondText}" contradicts ${firstTopic} on line ${firstLine}`, 'Pick one style for the repository and remove the opposing rule.');
 		}
 	}
@@ -272,7 +356,7 @@ export function lintText(
 			else target = rawTarget ? rawTarget.split(/\s+/)[0] : '';
 			if (!target || /^(?:https?:\/\/|mailto:|tel:|data:|#)/.test(target)) continue;
 			if (target.startsWith('/') || target.startsWith('~')) continue;
-			if (!targetExists(target, fileDir, root)) {
+			if (pathMissing(target, fileDir, root, ignore)) {
 				add('AGL-PATH-001', 'error', number, `Link target "${target}" does not exist`, 'Fix the path, restore the file, or remove the link.');
 			}
 		}
@@ -280,19 +364,16 @@ export function lintText(
 		while ((match = inlineRe.exec(line)) !== null) {
 			for (const token of match[1].split(/\s+/)) {
 				const cleaned = token.trim().replace(/^["']|["']$/g, '').replace(/[.,;:]+$/, '');
-				if (looksLikePath(cleaned) && !targetExists(cleaned, fileDir, root)) {
+				if (looksLikePath(cleaned) && pathMissing(cleaned, fileDir, root, ignore)) {
 					add('AGL-PATH-001', 'error', number, `Path "${cleaned}" does not exist`, 'Fix the path, restore the file, or remove the reference.');
 				}
 			}
 		}
 	}
 
-	const packageFile = nearestFile(fileDir, root, ['package.json']);
-	let scripts = null;
-	if (packageFile !== null) {
-		if (!packageCache.has(packageFile)) packageCache.set(packageFile, packageScripts(packageFile));
-		scripts = packageCache.get(packageFile);
-	}
+	const packageFiles = ancestorPackageFiles(fileDir, root);
+	const packageFile = packageFiles.length ? packageFiles[0] : null;
+	const scripts = mergedPackageScripts(packageFiles, packageCache);
 	const makeFile = nearestFile(fileDir, root, ['Makefile', 'makefile', 'GNUmakefile']);
 	let targets = new Set();
 	if (makeFile !== null) {
@@ -322,25 +403,26 @@ export function lintText(
 			}
 		}
 	}
-	return { issues, tokens };
+	return { issues: applySuppressions(text, issues, disabledRules), tokens };
 }
 
-export function lintFiles(files, { root, maxTokens = 2000 } = {}) {
+export function lintFiles(files, { root, maxTokens = 2000, disabledRules = new Set() } = {}) {
 	const issues = [];
 	let totalTokens = 0;
 	let filesChecked = 0;
 	const packageCache = new Map();
 	const makeCache = new Map();
+	const gitignore = new GitIgnore(root);
 	for (const file of files) {
 		let text;
 		try {
-			text = fs.readFileSync(file, 'utf8');
+			text = readUtf8(file);
 		} catch {
 			issues.push({ rule_id: 'AGL-IO-001', severity: 'error', file: displayPath(file, root), line: 1, message: 'Could not read instruction file as UTF-8', fix: 'Check that the file exists and is valid UTF-8.' });
 			continue;
 		}
 		filesChecked++;
-		const result = lintText(text, { displayPath: displayPath(file, root), fileDir: path.dirname(file), root, maxTokens, packageCache, makeCache });
+		const result = lintText(text, { displayPath: displayPath(file, root), fileDir: path.dirname(file), root, maxTokens, packageCache, makeCache, gitignore, disabledRules });
 		issues.push(...result.issues);
 		totalTokens += result.tokens;
 	}

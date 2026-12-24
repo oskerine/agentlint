@@ -42,7 +42,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: [20, 22, 24]
+        node-version: [18, 20, 22, 24]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -52,3 +52,25 @@ jobs:
         run: npm test
       - name: Package check
         run: npm pack --dry-run
+
+  action:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Lint the good example with the local action
+        uses: ./
+        with:
+          path: examples/good
+          fail-on: error
+      - name: Confirm the action fails on examples/bad
+        id: bad
+        uses: ./
+        continue-on-error: true
+        with:
+          path: examples/bad
+          fail-on: error
+      - name: Assert examples/bad failed the action
+        if: steps.bad.outcome != 'failure'
+        run: |
+          echo "expected action.yml to fail on examples/bad"
+          exit 1
