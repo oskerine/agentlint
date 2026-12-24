@@ -1,5 +1,5 @@
 name: agentlint
-description: Lint AGENTS.md, CLAUDE.md and SKILL.md files for broken paths, commands, duplicates, conflicting rules and token waste.
+description: "Lint AGENTS.md, CLAUDE.md and SKILL.md files for broken paths, commands, duplicates, conflicting rules and token waste."
 author: Al Tikhonou
 branding:
   icon: check-square
@@ -7,23 +7,23 @@ branding:
 
 inputs:
   path:
-    description: File or directory to lint (default: repository root).
+    description: "File or directory to lint (default: repository root)."
     required: false
     default: "."
   args:
-    description: Extra arguments passed to `agentlint check`, for example `--max-tokens 3000`.
+    description: "Extra arguments passed to agentlint check, for example --max-tokens 3000."
     required: false
     default: ""
   fail-on:
-    description: Lowest severity that fails the step: error, warning or never.
+    description: "Lowest severity that fails the step: error, warning or never."
     required: false
     default: "warning"
   python-version:
-    description: Python version used to run agentlint.
+    description: "Python version used to run agentlint."
     required: false
     default: "3.12"
   version:
-    description: oskerine-agentlint version to install from PyPI. Empty installs the package bundled with this action.
+    description: "oskerine-agentlint version to install from PyPI. Empty installs the package bundled with this action."
     required: false
     default: ""
 
