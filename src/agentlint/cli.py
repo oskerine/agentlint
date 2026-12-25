@@ -119,7 +119,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if args.fail_on == "error":
         return 1 if counts["errors"] else 0
-    return 1 if counts["findings"] else 0
+    return 1 if counts["errors"] or counts["warnings"] else 0
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -56,7 +56,7 @@ def render_github(issues: Sequence[Issue]) -> str:
     """GitHub Actions workflow commands; errors annotate the file and line."""
     lines: list[str] = []
     for issue in issues:
-        level = "error" if issue.severity == "error" else "warning"
+        level = {"error": "error", "info": "notice"}.get(issue.severity, "warning")
         lines.append(
             f"::{level} file={_gh_escape_property(issue.file)},line={issue.line},"
             f"title={_gh_escape_property(issue.rule_id)}::"
@@ -83,7 +83,7 @@ def sarif_report(issues: Sequence[Issue], version: str) -> dict[str, Any]:
         results.append(
             {
                 "ruleId": issue.rule_id,
-                "level": issue.severity,
+                "level": "note" if issue.severity == "info" else issue.severity,
                 "message": {"text": _message_with_fix(issue)},
                 "locations": [{"physicalLocation": location}],
             }

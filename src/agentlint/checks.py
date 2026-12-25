@@ -399,7 +399,7 @@ _EXTRA_SLASH_PHRASES = {
 }
 _PLACEHOLDER_RE = re.compile(
     r"(?:<[^>]*>|\{[^}]*\}|\[[^\]]*\]|\*|\.{3}|\u2026|(?:^|[/_.-])(?:YOUR|EXAMPLE)[_.-]"
-    r"|(?:^|/)path/to/|:|\\|\$|[^\x00-\x7f])",
+    r"|(?:^|/)path/to/|:|\\|\$)",
     re.IGNORECASE,
 )
 _BARE_EXT_RE = re.compile(r"^\.[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)?$")
@@ -501,7 +501,7 @@ class RepoIndex:
 
     def __init__(self, root: Path) -> None:
         self.root = root
-        self._basenames: set[str] | None = None
+        self._basenames: dict[str, list[str]] | None = None
         self._nested_scripts: set[str] | None = None
         self._has_package: bool | None = None
         self._nested_targets: set[str] | None = None
@@ -511,13 +511,23 @@ class RepoIndex:
             dirnames[:] = [d for d in dirnames if d not in _REPO_INDEX_SKIP]
             yield Path(current), dirnames, filenames
 
-    def has_basename(self, name: str) -> bool:
+    def _index_basenames(self) -> dict[str, list[str]]:
         if self._basenames is None:
-            names: set[str] = set()
-            for _current, _dirs, filenames in self._walk():
-                names.update(filenames)
-            self._basenames = names
-        return name in self._basenames
+            found: dict[str, list[str]] = {}
+            for current, _dirs, filenames in self._walk():
+                for filename in filenames:
+                    found.setdefault(filename, []).append(_relative(current / filename, self.root))
+            for paths in found.values():
+                paths.sort()
+            self._basenames = found
+        return self._basenames
+
+    def has_basename(self, name: str) -> bool:
+        return name in self._index_basenames()
+
+    def basename_paths(self, name: str) -> list[str]:
+        """Sorted repo-relative paths of every indexed file named ``name``."""
+        return list(self._index_basenames().get(name, []))
 
     def _scan_manifests(self) -> None:
         scripts: set[str] = set()
@@ -882,6 +892,15 @@ def _in_fenced_blocks(text: str) -> tuple[list[tuple[int, str]], list[tuple[int,
     return content, code
 
 
+def _ambiguous_message(name: str, matches: Sequence[str]) -> str:
+    examples = ", ".join(matches[:3])
+    more = f", and {len(matches) - 3} more" if len(matches) > 3 else ""
+    return (
+        f'Bare filename "{name}" matches {len(matches)} files in different directories: '
+        f"{examples}{more}"
+    )
+
+
 def _skip_path_reference(
     value: str,
     line: str,
@@ -1081,12 +1100,19 @@ def lint_text(
                     previous_lines.get(number, ""),
                 ):
                     continue
+                bare = "/" not in cleaned and not cleaned.startswith(".")
+                matches = index.basename_paths(cleaned) if bare else []
+                if len(matches) >= 2:
+                    add(
+                        "AGL-PATH-002",
+                        "info",
+                        number,
+                        _ambiguous_message(cleaned, matches),
+                        "Use a path relative to the instruction file or the repository root.",
+                    )
+                    continue
                 if _path_missing(cleaned, file_dir, root, ignore):
-                    if (
-                        "/" not in cleaned
-                        and not cleaned.startswith(".")
-                        and index.has_basename(cleaned)
-                    ):
+                    if bare and matches:
                         continue
                     add(
                         "AGL-PATH-001",

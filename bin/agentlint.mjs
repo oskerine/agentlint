@@ -7,7 +7,7 @@ import { discoverFiles } from '../src/node/discovery.mjs';
 import { disabledRulesFromConfig, loadConfig } from '../src/node/ignore.mjs';
 import { renderGithub, renderText, reportDict, sarifReport } from '../src/node/render.mjs';
 
-const VERSION = '0.1.2';
+const VERSION = '0.1.3';
 const USAGE = `Usage: agentlint [check] [paths...] [options]
 
 Lint AGENTS.md, CLAUDE.md and SKILL.md files for broken paths/commands,
@@ -126,7 +126,7 @@ try {
 		);
 	}
 	if (missingPaths.length) process.exitCode = 2;
-	else if (options.failOn === 'warning') process.exitCode = c.findings ? 1 : 0;
+	else if (options.failOn === 'warning') process.exitCode = c.errors || c.warnings ? 1 : 0;
 	else if (options.failOn === 'error') process.exitCode = c.errors ? 1 : 0;
 	else process.exitCode = 0;
 } catch (error) {

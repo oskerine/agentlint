@@ -48,7 +48,7 @@ With no path, `agentlint` checks the current directory recursively for `AGENTS.m
 
 ## GitHub Action
 
-Pin the action to a released tag: `v1` tracks the latest `v1.x` release, and `v0.1.2` pins that exact version.
+Pin the action to a released tag: `v1` tracks the latest `v1.x` release, and `v0.1.3` pins that exact version.
 
 ~~~yaml
 name: Agent instructions
@@ -60,7 +60,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: oskerine/agentlint@v0.1.2
+      - uses: oskerine/agentlint@v0.1.3
         with:
           path: .
           fail-on: warning   # action default: warnings and errors fail the step
@@ -74,6 +74,7 @@ The composite action sets up Python, installs the package bundled with the actio
 | Rule | Severity | Finding | Fix |
 | --- | --- | --- | --- |
 | `AGL-PATH-001` | error | A Markdown link or inline-code path does not exist (relative to the instruction file or repo root) | Correct the path, restore the file or remove the reference |
+| `AGL-PATH-002` | info | A bare filename in inline code (such as `tests.yaml`) matches files in two or more different directories, so the reference is ambiguous | Use a path relative to the instruction file or the repository root |
 | `AGL-CMD-001` | error | A package-manager script (`npm test`, `pnpm run lint`, `yarn build`, …) is not defined in the nearest `package.json` or an ancestor `package.json` up to the scan root | Add the script or update the command |
 | `AGL-CMD-002` | error | A `make <target>` is not defined in the nearest `Makefile` | Add the target or update the command |
 | `AGL-DUP-001` | warning | The same instruction line appears more than once in a file | Keep one copy and link to it |

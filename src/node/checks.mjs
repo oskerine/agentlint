@@ -170,7 +170,7 @@ const EXTRA_SLASH_PHRASES = new Set([
 	'prod/staging', 'staging/prod', 'dev/prod', 'prod/dev', 'light/dark', 'dark/light',
 	'frontend/backend', 'client/server',
 ]);
-const PLACEHOLDER_RE = /(?:<[^>]*>|\{[^}]*\}|\[[^\]]*\]|\*|\.{3}|\u2026|(?:^|[/_.-])(?:YOUR|EXAMPLE)[_.-]|(?:^|\/)path\/to\/|:|\\|\$|[^\x00-\x7f])/i;
+const PLACEHOLDER_RE = /(?:<[^>]*>|\{[^}]*\}|\[[^\]]*\]|\*|\.{3}|\u2026|(?:^|[/_.-])(?:YOUR|EXAMPLE)[_.-]|(?:^|\/)path\/to\/|:|\\|\$)/i;
 const BARE_EXT_RE = /^\.[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)?$/;
 const NEGATED_BEFORE_RE = /(?:\bno\b|\bwithout\b|\bnot\s+(?:use|using|have|create|need)\b|\b(?:doesn['\u2019]t|does\s+not|don['\u2019]t|do\s+not|never)\s+(?:use|uses|have|has|create|need|include|ship|contain|require)\b|\bavoid\s+(?:creating|adding)\b)[^.;!?]*$/i;
 const NEGATED_AFTER_RE = /^[^.;!?]*?\b(?:does\s+not\s+exist|doesn['\u2019]t\s+exist|is\s+(?:absent|missing)|not\s+(?:present|created|needed|required)|may\s+not\s+exist|might\s+not\s+exist)\b/i;
@@ -200,6 +200,23 @@ function isFile(p) {
 	} catch {
 		return false;
 	}
+}
+
+function compareCodePoints(a, b) {
+	const left = Array.from(a);
+	const right = Array.from(b);
+	const length = Math.min(left.length, right.length);
+	for (let i = 0; i < length; i++) {
+		const diff = left[i].codePointAt(0) - right[i].codePointAt(0);
+		if (diff !== 0) return diff;
+	}
+	return left.length - right.length;
+}
+
+function ambiguousMessage(name, matches) {
+	const examples = matches.slice(0, 3).join(', ');
+	const more = matches.length > 3 ? ', and ' + (matches.length - 3) + ' more' : '';
+	return 'Bare filename "' + name + '" matches ' + matches.length + ' files in different directories: ' + examples + more;
 }
 
 class RepoIndex {
@@ -241,12 +258,26 @@ class RepoIndex {
 		}
 	}
 
-	hasBasename(name) {
+	indexBasenames() {
 		if (this.basenames === null) {
-			this.basenames = new Set();
-			for (const [, filenames] of this.walk()) for (const f of filenames) this.basenames.add(f);
+			this.basenames = new Map();
+			for (const [current, filenames] of this.walk()) {
+				for (const f of filenames) {
+					if (!this.basenames.has(f)) this.basenames.set(f, []);
+					this.basenames.get(f).push(displayPath(path.join(current, f), this.root));
+				}
+			}
+			for (const paths of this.basenames.values()) paths.sort(compareCodePoints);
 		}
-		return this.basenames.has(name);
+		return this.basenames;
+	}
+
+	hasBasename(name) {
+		return this.indexBasenames().has(name);
+	}
+
+	basenamePaths(name) {
+		return [...(this.indexBasenames().get(name) ?? [])];
 	}
 
 	scanManifests() {
@@ -783,8 +814,14 @@ export function lintText(
 				if (!looksLikePath(cleaned)) continue;
 				const offset = spanStart + tokenMatch.index + token.indexOf(cleaned);
 				if (skipPathReference(cleaned, line, offset, offset + cleaned.length, fileDir, root, previousLines.get(number) ?? '')) continue;
+				const bare = !cleaned.includes('/') && !cleaned.startsWith('.');
+				const matches = bare ? index.basenamePaths(cleaned) : [];
+				if (matches.length >= 2) {
+					add('AGL-PATH-002', 'info', number, ambiguousMessage(cleaned, matches), 'Use a path relative to the instruction file or the repository root.');
+					continue;
+				}
 				if (pathMissing(cleaned, fileDir, root, ignore)) {
-					if (!cleaned.includes('/') && !cleaned.startsWith('.') && index.hasBasename(cleaned)) continue;
+					if (bare && matches.length) continue;
 					add('AGL-PATH-001', 'error', number, `Path "${cleaned}" does not exist`, 'Fix the path, restore the file, or remove the reference.');
 				}
 			}

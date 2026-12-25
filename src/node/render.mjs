@@ -37,7 +37,7 @@ function messageWithFix(issue) {
 export function renderGithub(issues) {
 	const lines = [];
 	for (const issue of issues) {
-		const level = issue.severity === 'error' ? 'error' : 'warning';
+		const level = { error: 'error', info: 'notice' }[issue.severity] ?? 'warning';
 		lines.push(
 			`::${level} file=${escapeProperty(issue.file)},line=${issue.line},` +
 				`title=${escapeProperty(issue.rule_id)}::${escapeMessage(messageWithFix(issue))}`,
@@ -59,7 +59,7 @@ export function sarifReport(issues, version) {
 		};
 		return {
 			ruleId: issue.rule_id,
-			level: issue.severity,
+			level: issue.severity === 'info' ? 'note' : issue.severity,
 			message: { text: messageWithFix(issue) },
 			locations: [{ physicalLocation }],
 		};

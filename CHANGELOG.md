@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.1.3 (2026-12-25)
 
 - Add `--format sarif` to the Node and Python CLIs for uploading SARIF 2.1.0 findings to GitHub code scanning.
+- Report bare filenames that match files in two or more different directories as the info-level `AGL-PATH-002` finding, listing the match count and up to three sorted example paths. Bare filenames with no match are still reported as missing, and a single match stays silent. Info findings do not fail `--fail-on warning`; GitHub output annotates them as notices and SARIF reports them with level `note`.
+- Check paths and Markdown links that contain non-ASCII characters (CJK, Cyrillic, accented Latin and others) for existence instead of treating them as placeholders.
 
 ## 0.1.2 (2026-12-24)
 
