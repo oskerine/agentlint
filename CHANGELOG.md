@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `--format sarif` to the Node and Python CLIs for uploading SARIF 2.1.0 findings to GitHub code scanning.
+
 ## 0.1.2 (2026-12-24)
 
 - Parse package manager options (`--filter`, `-F`, `-C`, `--dir`, `--prefix`, `--cwd`, `--workspace`, `-r`, ...) and their values before the script name, and resolve the script after `run`/`run-script`.

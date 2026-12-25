@@ -1,9 +1,11 @@
-"""Terminal, GitHub workflow-command and summary rendering for agentlint."""
+"""Text, JSON, GitHub workflow-command and SARIF output for agentlint."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from .models import Issue
 
@@ -46,20 +48,51 @@ def _gh_escape_property(text: str) -> str:
     return _gh_escape_message(text).replace(":", "%3A").replace(",", "%2C")
 
 
+def _message_with_fix(issue: Issue) -> str:
+    return f"{issue.message} Fix: {issue.fix}" if issue.fix else issue.message
+
+
 def render_github(issues: Sequence[Issue]) -> str:
     """GitHub Actions workflow commands; errors annotate the file and line."""
     lines: list[str] = []
     for issue in issues:
         level = "error" if issue.severity == "error" else "warning"
-        message = issue.message
-        if issue.fix:
-            message += " Fix: " + issue.fix
         lines.append(
             f"::{level} file={_gh_escape_property(issue.file)},line={issue.line},"
             f"title={_gh_escape_property(issue.rule_id)}::"
-            f"{_gh_escape_message(message)}"
+            f"{_gh_escape_message(_message_with_fix(issue))}"
         )
     return "\n".join(lines)
+
+
+def sarif_report(issues: Sequence[Issue], version: str) -> dict[str, Any]:
+    rule_ids = sorted({issue.rule_id for issue in issues})
+    driver = {
+        "name": "agentlint",
+        "version": version,
+        "rules": [{"id": rule_id} for rule_id in rule_ids],
+    }
+    results = []
+    for issue in issues:
+        path = Path(issue.file)
+        uri = path.as_uri() if path.is_absolute() else quote(issue.file, safe="/!'()*")
+        location = {
+            "artifactLocation": {"uri": uri},
+            "region": {"startLine": issue.line},
+        }
+        results.append(
+            {
+                "ruleId": issue.rule_id,
+                "level": issue.severity,
+                "message": {"text": _message_with_fix(issue)},
+                "locations": [{"physicalLocation": location}],
+            }
+        )
+    return {
+        "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/schemas/sarif-schema-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [{"tool": {"driver": driver}, "results": results}],
+    }
 
 
 def report_dict(

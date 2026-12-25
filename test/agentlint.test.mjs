@@ -107,6 +107,54 @@ test('CLI emits JSON and applies fail-on thresholds', () => {
 	assert.equal(third.status, 0, third.stderr);
 });
 
+test('SARIF reports rules, locations and fixes and respects --fail-on', () => {
+	const root = tempDir();
+	write(path.join(root, 'docs #1', 'AGENTS.md'), '# Rules\n# Rules\n\n`src/gone.py`\n`src/other.py`\n');
+	const args = [bin, 'check', '.', '--format', 'sarif', '--fail-on'];
+	const options = { cwd: root, encoding: 'utf8' };
+	const report = spawnSync(process.execPath, [...args, 'never'], options);
+	assert.equal(report.status, 0, report.stderr);
+	const log = JSON.parse(report.stdout);
+	assert.equal(log.version, '2.1.0');
+	assert.equal(log.runs.length, 1);
+	const [run] = log.runs;
+	const { driver } = run.tool;
+	assert.equal(driver.name, 'agentlint');
+	assert.equal(driver.version, JSON.parse(fs.readFileSync(path.join(here, '..', 'package.json'), 'utf8')).version);
+	assert.deepEqual(driver.rules.map((rule) => rule.id), ['AGL-DUP-002', 'AGL-PATH-001']);
+	assert.deepEqual(run.results.map((r) => [r.ruleId, r.level]), [
+		['AGL-DUP-002', 'warning'],
+		['AGL-PATH-001', 'error'],
+		['AGL-PATH-001', 'error'],
+	]);
+	const result = run.results[1];
+	assert.ok(result.message.text.includes('Path "src/gone.py" does not exist'));
+	assert.ok(result.message.text.includes('Fix: Fix the path'));
+	const { physicalLocation } = result.locations[0];
+	assert.equal(physicalLocation.artifactLocation.uri, 'docs%20%231/AGENTS.md');
+	assert.equal(physicalLocation.region.startLine, 4);
+	assert.equal(spawnSync(process.execPath, [...args, 'error'], options).status, 1);
+});
+
+test('SARIF clean run has no rules or results', () => {
+	const root = tempDir();
+	write(path.join(root, 'AGENTS.md'), '# Rules\n');
+	const report = spawnSync(process.execPath, [bin, 'check', '.', '--format', 'sarif'], { cwd: root, encoding: 'utf8' });
+	assert.equal(report.status, 0, report.stderr);
+	const [run] = JSON.parse(report.stdout).runs;
+	assert.deepEqual(run.tool.driver.rules, []);
+	assert.deepEqual(run.results, []);
+});
+
+test('SARIF missing path keeps stdout valid', () => {
+	const report = spawnSync(process.execPath, [bin, 'check', 'missing-path', '--format', 'sarif', '--fail-on', 'never'], {
+		cwd: tempDir(), encoding: 'utf8',
+	});
+	assert.equal(report.status, 2);
+	assert.match(report.stderr, /path not found/);
+	assert.deepEqual(JSON.parse(report.stdout).runs[0].results, []);
+});
+
 test('GitHub annotations escape properties and message text', () => {
 	const annotation = renderGithub([
 		{ rule_id: 'AGL-PATH-001', severity: 'error', file: 'dir/a,b.md', line: 4, message: 'Bad: 50%', fix: 'Fix it\nnow' },

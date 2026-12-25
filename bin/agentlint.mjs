@@ -5,7 +5,7 @@ import process from 'node:process';
 import { lintFiles } from '../src/node/checks.mjs';
 import { discoverFiles } from '../src/node/discovery.mjs';
 import { disabledRulesFromConfig, loadConfig } from '../src/node/ignore.mjs';
-import { renderGithub, renderText, reportDict } from '../src/node/render.mjs';
+import { renderGithub, renderText, reportDict, sarifReport } from '../src/node/render.mjs';
 
 const VERSION = '0.1.2';
 const USAGE = `Usage: agentlint [check] [paths...] [options]
@@ -14,11 +14,11 @@ Lint AGENTS.md, CLAUDE.md and SKILL.md files for broken paths/commands,
 duplicates, conflicting instructions and token-budget waste.
 
 Options:
-  --format text|json|github   Output format (default: text; github emits workflow annotations)
-  --max-tokens N              Warn per file above this estimated token budget (default: 2000)
-  --fail-on error|warning|never  Lowest severity that exits 1 (default: warning)
-  --version                   Print the version
-  -h, --help                  Show this help
+  --format text|json|github|sarif  Output format (default: text, github emits workflow annotations, sarif emits SARIF 2.1.0)
+  --max-tokens N                   Warn per file above this estimated token budget (default: 2000)
+  --fail-on error|warning|never    Lowest severity that exits 1 (default: warning)
+  --version                        Print the version
+  -h, --help                       Show this help
 `;
 
 function fail(message, code = 2) {
@@ -63,7 +63,7 @@ function parseArgs(argv) {
 		if (arg.startsWith('-') && arg !== '-') fail(`unknown option: ${arg}\n\n${USAGE}`);
 		options.paths.push(arg);
 	}
-	if (!['text', 'json', 'github'].includes(options.format)) fail('--format must be text, json or github');
+	if (!['text', 'json', 'github', 'sarif'].includes(options.format)) fail('--format must be text, json, github or sarif');
 	if (!['error', 'warning', 'never'].includes(options.failOn)) fail('--fail-on must be error, warning or never');
 	if (!Number.isInteger(options.maxTokens) || options.maxTokens <= 0) fail('--max-tokens must be a positive integer');
 	if (!options.paths.length) options.paths.push('.');
@@ -110,6 +110,9 @@ try {
 				2,
 			) + '\n',
 		);
+	} else if (options.format === 'sarif') {
+		process.stdout.write(JSON.stringify(sarifReport(issues, VERSION), null, 2) + '\n');
+		for (const warning of warnings) process.stderr.write(`warning: ${warning}\n`);
 	} else if (options.format === 'github') {
 		const annotations = renderGithub(issues);
 		if (annotations) process.stdout.write(annotations + '\n');

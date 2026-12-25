@@ -1,4 +1,6 @@
-/** Terminal, JSON-safe and GitHub workflow-command output for agentlint. */
+/** Text, JSON, GitHub workflow-command and SARIF output for agentlint. */
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 function counts(issues) {
 	const errors = issues.filter((issue) => issue.severity === 'error').length;
@@ -28,18 +30,45 @@ function escapeProperty(text) {
 	return escapeMessage(text).replace(/:/g, '%3A').replace(/,/g, '%2C');
 }
 
+function messageWithFix(issue) {
+	return issue.fix ? `${issue.message} Fix: ${issue.fix}` : issue.message;
+}
+
 export function renderGithub(issues) {
 	const lines = [];
 	for (const issue of issues) {
 		const level = issue.severity === 'error' ? 'error' : 'warning';
-		let message = issue.message;
-		if (issue.fix) message += ' Fix: ' + issue.fix;
 		lines.push(
 			`::${level} file=${escapeProperty(issue.file)},line=${issue.line},` +
-				`title=${escapeProperty(issue.rule_id)}::${escapeMessage(message)}`,
+				`title=${escapeProperty(issue.rule_id)}::${escapeMessage(messageWithFix(issue))}`,
 		);
 	}
 	return lines.join('\n');
+}
+
+export function sarifReport(issues, version) {
+	const ruleIds = [...new Set(issues.map((issue) => issue.rule_id))].sort();
+	const driver = { name: 'agentlint', version, rules: ruleIds.map((id) => ({ id })) };
+	const results = issues.map((issue) => {
+		const uri = path.isAbsolute(issue.file)
+			? pathToFileURL(issue.file).href
+			: issue.file.split('/').map(encodeURIComponent).join('/');
+		const physicalLocation = {
+			artifactLocation: { uri },
+			region: { startLine: issue.line },
+		};
+		return {
+			ruleId: issue.rule_id,
+			level: issue.severity,
+			message: { text: messageWithFix(issue) },
+			locations: [{ physicalLocation }],
+		};
+	});
+	return {
+		$schema: 'https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/schemas/sarif-schema-2.1.0.json',
+		version: '2.1.0',
+		runs: [{ tool: { driver }, results }],
+	};
 }
 
 export function reportDict(
