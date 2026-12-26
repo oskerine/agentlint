@@ -44,11 +44,26 @@ npx --yes github:oskerine/agentlint check . --format json
 uvx --from git+https://github.com/oskerine/agentlint agentlint check . --format json
 ~~~
 
-With no path, `agentlint` checks the current directory recursively for `AGENTS.md`, `CLAUDE.md` and `SKILL.md` (skipping `.git`, `node_modules`, virtualenvs, build output and caches). Pass explicit files or directories to narrow the scan. Paths are relative to the current working directory. A missing explicit path is a usage error and exits `2`.
+With no path, `agentlint` checks the current directory recursively for the instruction files listed under [Supported files](#supported-files) (skipping `.git`, `node_modules`, virtualenvs, build output and caches). Pass explicit files or directories to narrow the scan. Paths are relative to the current working directory. A missing explicit path is a usage error and exits `2`.
+
+## Supported files
+
+`agentlint` discovers these instruction files recursively, including nested copies in monorepo packages:
+
+| Tool | Files |
+| --- | --- |
+| Shared agent instructions | `AGENTS.md`, `CLAUDE.md`, `SKILL.md` |
+| Cursor | `.cursor/rules/**/*.mdc`, `.cursor/rules/**/*.md`, `.cursorrules` |
+| Windsurf | `.windsurfrules`, `.windsurf/rules/**/*.md` |
+| Cline | `.clinerules` (file), `.clinerules/**/*.md` |
+
+Any other file can still be checked by passing it explicitly.
+
+Cursor, Windsurf and Cline rule files often start with a YAML front matter block (`description`, `globs`, `alwaysApply`). That block is metadata, so it is not linted as instructions. It is replaced by blank lines internally, so findings in the rule body keep their original 1-based line numbers. Front matter in `AGENTS.md`, `CLAUDE.md` and `SKILL.md` is handled as before.
 
 ## GitHub Action
 
-Pin the action to a released tag: `v1` tracks the latest `v1.x` release, and `v0.1.3` pins that exact version.
+Pin the action to a released tag: `v1` tracks the latest `v1.x` release, and `v0.2.0` pins that exact version.
 
 ~~~yaml
 name: Agent instructions
@@ -60,7 +75,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: oskerine/agentlint@v0.1.3
+      - uses: oskerine/agentlint@v0.2.0
         with:
           path: .
           fail-on: warning   # action default: warnings and errors fail the step
@@ -173,7 +188,6 @@ Python code lives in `src/agentlint/`, Node code in `src/node/` with `bin/agentl
 - Checks are heuristic. Path detection works on Markdown links and code-formatted tokens; it can miss paths hidden inside prose and can flag an unusual prose token that looks like a path.
 - Command verification covers package-manager scripts and Make targets only; arbitrary shell commands are not executed or resolved against `PATH`.
 - Conflict detection understands explicit polarity (`always`/`never`/`do not`/…) on the same remainder and common style pairs; semantic contradictions written in different words are not detected.
-- Only `AGENTS.md`, `CLAUDE.md` and `SKILL.md` are discovered automatically. Pass other files explicitly if you keep instructions elsewhere.
 - Token counts are approximate (characters / 4).
 - Gitignore matching covers common `.gitignore` patterns at the scan root; nested ignore files are not loaded.
 

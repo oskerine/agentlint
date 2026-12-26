@@ -9,6 +9,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from urllib.parse import unquote
 
+from .discovery import is_rule_file, strip_front_matter
 from .ignore import GitIgnore, is_generated_or_ignored, is_slash_phrase
 from .models import Issue
 from .suppress import apply_suppressions
@@ -1228,6 +1229,8 @@ def lint_files(
             )
             continue
         checked += 1
+        if is_rule_file(path):
+            text = strip_front_matter(text)
         found, tokens = lint_text(
             text,
             display_path=_relative(path, root),

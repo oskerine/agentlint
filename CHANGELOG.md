@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0 (2026-12-26)
+
+- Discover Cursor rule files (`.cursor/rules/**/*.mdc`, `.cursor/rules/**/*.md` and the legacy `.cursorrules`), Windsurf rule files (`.windsurfrules` and `.windsurf/rules/**/*.md`) and Cline rule files (`.clinerules` and `.clinerules/**/*.md`) automatically, including nested copies, with the same skipped directories as before.
+- Skip the leading YAML front matter block (`description`, `globs`, `alwaysApply`) in these rule files so its metadata is not reported as broken paths, broken commands or duplicate headings, while keeping original 1-based line numbers for findings in the body.
+- Keep discovery and checks for `AGENTS.md`, `CLAUDE.md` and `SKILL.md` unchanged. Node.js and Python discover the same files in the same order.
+
 ## 0.1.3 (2026-12-25)
 
 - Add `--format sarif` to the Node and Python CLIs for uploading SARIF 2.1.0 findings to GitHub code scanning.

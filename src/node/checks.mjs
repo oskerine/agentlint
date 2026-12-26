@@ -1,6 +1,7 @@
 /** Lint rules for AGENTS.md, CLAUDE.md and SKILL.md files. */
 import fs from 'node:fs';
 import path from 'node:path';
+import { isRuleFile, stripFrontMatter } from './discovery.mjs';
 import { GitIgnore, isGeneratedOrIgnored, isSlashPhrase } from './ignore.mjs';
 import { applySuppressions } from './suppress.mjs';
 
@@ -888,6 +889,7 @@ export function lintFiles(files, { root, maxTokens = 2000, disabledRules = new S
 			continue;
 		}
 		filesChecked++;
+		if (isRuleFile(file)) text = stripFrontMatter(text);
 		const result = lintText(text, { displayPath: displayPath(file, root), fileDir: path.dirname(file), root, maxTokens, packageCache, makeCache, gitignore, disabledRules, repoIndex });
 		issues.push(...result.issues);
 		totalTokens += result.tokens;

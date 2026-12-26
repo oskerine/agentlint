@@ -7,7 +7,7 @@ import { discoverFiles } from '../src/node/discovery.mjs';
 import { disabledRulesFromConfig, loadConfig } from '../src/node/ignore.mjs';
 import { renderGithub, renderText, reportDict, sarifReport } from '../src/node/render.mjs';
 
-const VERSION = '0.1.3';
+const VERSION = '0.2.0';
 const USAGE = `Usage: agentlint [check] [paths...] [options]
 
 Lint AGENTS.md, CLAUDE.md and SKILL.md files for broken paths/commands,
