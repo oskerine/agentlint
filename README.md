@@ -108,15 +108,26 @@ Token counts are approximate (`ceil(characters / 4)`), so use them as a budget s
 
 ## Ignoring findings
 
-Disable rules for a whole repository in `.agentlint.json` (or `agentlint.json`) at the scan root:
+Set project defaults at the scan root. The CLI uses the first file it finds
+in this order: `.agentlint.json`, `agentlint.json`, `.agentlintrc.json`.
 
 ~~~json
 {
-  "disable": ["AGL-TOKEN-001", "AGL-DUP-002"]
+  "maxTokens": 3000,
+  "rules": {
+    "AGL-TOKEN-001": "error",
+    "AGL-DUP-001": "off"
+  },
+  "disable": ["AGL-DUP-002"]
 }
 ~~~
 
-`ignore` is accepted as an alias for `disable`.
+`maxTokens` sets the per-file token budget (default 2000). An explicit
+`--max-tokens` wins. Set a rule to `error` or `warning` to change its
+reported severity and how `--fail-on` treats it, or `off` to omit it.
+`disable` (alias `ignore`) and inline suppressions still take precedence.
+Unknown rule IDs in `rules`, invalid severities and non-positive or
+non-integer budgets are usage errors (exit code 2).
 
 Inline HTML comments suppress findings in one file:
 

@@ -8,7 +8,12 @@ export const GENERATED_DIRECTORIES = new Set([
 	'node_modules', 'out', 'target', 'vendor',
 ]);
 
-const CONFIG_NAMES = ['.agentlint.json', 'agentlint.json'];
+const CONFIG_NAMES = ['.agentlint.json', 'agentlint.json', '.agentlintrc.json'];
+const RULE_IDS = new Set([
+	'AGL-CMD-001', 'AGL-CMD-002', 'AGL-CONFLICT-001',
+	'AGL-DUP-001', 'AGL-DUP-002', 'AGL-IO-001',
+	'AGL-PATH-001', 'AGL-PATH-002', 'AGL-TOKEN-001',
+]);
 
 const SLASH_PHRASES = new Set([
 	'and/or', 'before/after', 'black/white', 'ci/cd', 'client/server', 'day/night',
@@ -55,7 +60,7 @@ export function loadConfig(root) {
 	for (const name of CONFIG_NAMES) {
 		const file = path.join(root, name);
 		try {
-			if (!fs.statSync(file).isFile()) continue;
+			if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) continue;
 			const data = JSON.parse(fs.readFileSync(file, 'utf8'));
 			return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
 		} catch {
@@ -63,6 +68,16 @@ export function loadConfig(root) {
 		}
 	}
 	return {};
+}
+
+export function projectSettings({ maxTokens = 2000, rules = {} }) {
+	if (!Number.isInteger(maxTokens) || maxTokens <= 0) throw new Error('maxTokens must be a positive integer');
+	if (!rules || typeof rules !== 'object' || Array.isArray(rules)) throw new Error('rules must be an object');
+	for (const [rule, severity] of Object.entries(rules)) {
+		if (!RULE_IDS.has(rule)) throw new Error(`Unknown rule ID: ${rule}`);
+		if (!['error', 'warning', 'off'].includes(severity)) throw new Error(`${rule}: expected error, warning or off`);
+	}
+	return { maxTokens, rules };
 }
 
 export function disabledRulesFromConfig(config) {

@@ -125,3 +125,46 @@ test('real placeholders are still ignored', () => {
 	);
 	assert.deepEqual(lint(root), []);
 });
+
+function checkConfig(name, config, ...extra) {
+	const root = tempDir();
+	write(path.join(root, 'AGENTS.md'), 'See `src/missing.py`.\n');
+	write(path.join(root, name), JSON.stringify(config));
+	return spawnSync(process.execPath, [bin, 'check', '.', '--format', 'json', '--fail-on', 'error', ...extra], {
+		cwd: root, encoding: 'utf8',
+	});
+}
+
+test('project budget and severity apply unless the CLI overrides the budget', () => {
+	const config = { ignore: ['AGL-PATH-001'], maxTokens: 1, rules: { 'AGL-TOKEN-001': 'error' } };
+	const result = checkConfig('.agentlintrc.json', config);
+	assert.equal(result.status, 1, result.stderr);
+	const data = JSON.parse(result.stdout);
+	assert.equal(data.summary.maxTokens, 1);
+	assert.deepEqual(summary(data.findings), [['AGL-TOKEN-001', 'error']]);
+	const override = checkConfig('.agentlintrc.json', config, '--max-tokens', '2000');
+	assert.equal(override.status, 0, override.stderr);
+	assert.equal(JSON.parse(override.stdout).summary.maxTokens, 2000);
+});
+
+test('agentlint.json can downgrade or silence a rule', () => {
+	for (const severity of ['warning', 'off']) {
+		const result = checkConfig('agentlint.json', { rules: { 'AGL-PATH-001': severity } });
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(JSON.parse(result.stdout).summary.warnings, severity === 'warning' ? 1 : 0);
+	}
+});
+
+test('invalid project options are usage errors', () => {
+	for (const [config, message] of [
+		[{ rules: { UNKNOWN: 'off' } }, 'UNKNOWN'],
+		[{ rules: { 'AGL-TOKEN-001': 'warn' } }, 'AGL-TOKEN-001'],
+		[{ rules: [] }, 'rules'],
+		[{ maxTokens: true }, 'maxTokens'],
+		[{ maxTokens: 0 }, 'maxTokens'],
+	]) {
+		const result = checkConfig('.agentlint.json', config);
+		assert.equal(result.status, 2);
+		assert.ok(result.stderr.includes(message), result.stderr);
+	}
+});
