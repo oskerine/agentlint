@@ -117,3 +117,59 @@ def test_real_placeholders_are_still_ignored(tmp_path: Path) -> None:
         "`your_config.json` `EXAMPLE_notes.md` `src/*.py` [x](docs/....md)\n",
     )
     assert lint(tmp_path) == []
+
+
+def test_config_budget_severity_and_cli_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    write(tmp_path / "AGENTS.md", "Run tests before every change.\n")
+    config = {"maxTokens": 1, "rules": {"AGL-TOKEN-001": "error"}}
+    write(tmp_path / ".agentlintrc.json", json.dumps(config))
+    args = ["check", ".", "--format", "json", "--fail-on", "error"]
+    assert main(args) == 1
+    data = json.loads(capsys.readouterr().out)
+    assert data["summary"]["maxTokens"] == 1
+    assert data["findings"][0]["severity"] == "error"
+    assert main([*args, "--max-tokens", "2000"]) == 0
+    assert json.loads(capsys.readouterr().out)["summary"]["maxTokens"] == 2000
+
+
+@pytest.mark.parametrize("severity, count", [("warning", 1), ("off", 0)])
+def test_config_rule_override(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    severity: str,
+    count: int,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    write(tmp_path / "AGENTS.md", "See `src/missing.py`.\n")
+    write(tmp_path / "agentlint.json", json.dumps({"rules": {"AGL-PATH-001": severity}}))
+    assert main(["check", ".", "--fail-on", "error", "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out)["summary"]["warnings"] == count
+
+
+@pytest.mark.parametrize(
+    "config, message",
+    [
+        ({"rules": {"UNKNOWN": "off"}}, "UNKNOWN"),
+        ({"rules": {"AGL-TOKEN-001": "warn"}}, "AGL-TOKEN-001"),
+        ({"rules": []}, "rules"),
+        ({"maxTokens": True}, "maxTokens"),
+        ({"maxTokens": 0}, "maxTokens"),
+    ],
+)
+def test_invalid_config(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    config: dict[str, object],
+    message: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    write(tmp_path / ".agentlint.json", json.dumps(config))
+    with pytest.raises(SystemExit) as exc:
+        main(["check", "."])
+    assert exc.value.code == 2
+    assert message in capsys.readouterr().err

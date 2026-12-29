@@ -27,7 +27,18 @@ GENERATED_DIRECTORIES = {
     "vendor",
 }
 
-CONFIG_NAMES = (".agentlint.json", "agentlint.json")
+CONFIG_NAMES = (".agentlint.json", "agentlint.json", ".agentlintrc.json")
+RULE_IDS = {
+    "AGL-CMD-001",
+    "AGL-CMD-002",
+    "AGL-CONFLICT-001",
+    "AGL-DUP-001",
+    "AGL-DUP-002",
+    "AGL-IO-001",
+    "AGL-PATH-001",
+    "AGL-PATH-002",
+    "AGL-TOKEN-001",
+}
 
 SLASH_PHRASES = {
     "and/or",
@@ -195,7 +206,7 @@ def is_slash_phrase(value: str) -> bool:
 
 
 def load_config(root: Path) -> dict[str, object]:
-    """Load `.agentlint.json` or `agentlint.json` from the scan root."""
+    """Load the first project config at the scan root."""
     for name in CONFIG_NAMES:
         path = root / name
         if not path.is_file():
@@ -206,6 +217,22 @@ def load_config(root: Path) -> dict[str, object]:
             return {}
         return data if isinstance(data, dict) else {}
     return {}
+
+
+def project_settings(config: dict[str, object]) -> tuple[int, dict[str, str]]:
+    """Validate the project's token budget and rule overrides."""
+    budget = config.get("maxTokens", 2000)
+    if isinstance(budget, bool) or not isinstance(budget, int) or budget <= 0:
+        raise ValueError("maxTokens must be a positive integer")
+    rules = config.get("rules", {})
+    if not isinstance(rules, dict):
+        raise ValueError("rules must be an object")
+    for rule_id, severity in rules.items():
+        if rule_id not in RULE_IDS:
+            raise ValueError(f"Unknown rule ID: {rule_id}")
+        if severity not in ("error", "warning", "off"):
+            raise ValueError(f"{rule_id}: expected error, warning or off")
+    return budget, rules
 
 
 def disabled_rules_from_config(config: dict[str, object]) -> set[str]:

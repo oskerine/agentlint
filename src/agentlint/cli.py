@@ -6,13 +6,14 @@ import argparse
 import json
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from . import __version__
 from .checks import lint_files
 from .discovery import discover_files
-from .ignore import disabled_rules_from_config, load_config
+from .ignore import disabled_rules_from_config, load_config, project_settings
 from .render import render_github, render_text, report_dict, sarif_report, summary_counts
 
 
@@ -42,7 +43,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--max-tokens",
         type=int,
-        default=2000,
         help="Warn when an instruction file exceeds this estimated token budget (default: 2000)",
     )
     parser.add_argument(
@@ -65,19 +65,30 @@ def _display(path: Path, root: Path) -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.max_tokens <= 0:
+    if args.max_tokens is not None and args.max_tokens <= 0:
         parser.error("--max-tokens must be a positive integer")
     root = Path.cwd().resolve()
     paths = args.paths or ["."]
     files, warnings = discover_files(paths)
     missing_paths = [warning for warning in warnings if warning.startswith("path not found:")]
     config = load_config(root)
+    try:
+        budget, overrides = project_settings(config)
+    except ValueError as exc:
+        parser.error(str(exc))
+    max_tokens = args.max_tokens if args.max_tokens is not None else budget
     issues, total_tokens, checked = lint_files(
         files,
         root=root,
-        max_tokens=args.max_tokens,
+        max_tokens=max_tokens,
         disabled_rules=disabled_rules_from_config(config),
     )
+    if overrides:
+        issues = [
+            replace(issue, severity=overrides.get(issue.rule_id, issue.severity))
+            for issue in issues
+            if overrides.get(issue.rule_id) != "off"
+        ]
     issues.sort(key=lambda issue: (issue.file.lower(), issue.line, issue.rule_id, issue.message))
     display_files = [_display(path, root) for path in files]
     counts = summary_counts(issues)
@@ -88,7 +99,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             files_checked=checked,
             total_tokens=total_tokens,
             warnings=warnings,
-            max_tokens=args.max_tokens,
+            max_tokens=max_tokens,
         )
         print(json.dumps(report, indent=2, ensure_ascii=False))
     elif args.format == "sarif":

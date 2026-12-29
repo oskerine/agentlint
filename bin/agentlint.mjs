@@ -4,7 +4,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { lintFiles } from '../src/node/checks.mjs';
 import { discoverFiles } from '../src/node/discovery.mjs';
-import { disabledRulesFromConfig, loadConfig } from '../src/node/ignore.mjs';
+import { disabledRulesFromConfig, loadConfig, projectSettings } from '../src/node/ignore.mjs';
 import { renderGithub, renderText, reportDict, sarifReport } from '../src/node/render.mjs';
 
 const VERSION = '0.2.0';
@@ -27,7 +27,7 @@ function fail(message, code = 2) {
 }
 
 function parseArgs(argv) {
-	const options = { format: 'text', maxTokens: 2000, failOn: 'warning', paths: [] };
+	const options = { format: 'text', failOn: 'warning', paths: [] };
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i];
 		if (arg === '-h' || arg === '--help') {
@@ -65,7 +65,9 @@ function parseArgs(argv) {
 	}
 	if (!['text', 'json', 'github', 'sarif'].includes(options.format)) fail('--format must be text, json, github or sarif');
 	if (!['error', 'warning', 'never'].includes(options.failOn)) fail('--fail-on must be error, warning or never');
-	if (!Number.isInteger(options.maxTokens) || options.maxTokens <= 0) fail('--max-tokens must be a positive integer');
+	if (options.maxTokens !== undefined && (!Number.isInteger(options.maxTokens) || options.maxTokens <= 0)) {
+		fail('--max-tokens must be a positive integer');
+	}
 	if (!options.paths.length) options.paths.push('.');
 	return options;
 }
@@ -76,11 +78,16 @@ try {
 	const { files, warnings } = discoverFiles(options.paths);
 	const missingPaths = warnings.filter((warning) => warning.startsWith('path not found:'));
 	const config = loadConfig(root);
-	const { issues, totalTokens, filesChecked } = lintFiles(files, {
+	const settings = projectSettings(config);
+	const maxTokens = options.maxTokens ?? settings.maxTokens;
+	const { issues: found, totalTokens, filesChecked } = lintFiles(files, {
 		root,
-		maxTokens: options.maxTokens,
+		maxTokens,
 		disabledRules: disabledRulesFromConfig(config),
 	});
+	const issues = found
+		.filter((issue) => settings.rules[issue.rule_id] !== 'off')
+		.map((issue) => ({ ...issue, severity: settings.rules[issue.rule_id] ?? issue.severity }));
 	issues.sort((a, b) => {
 		const byFile = a.file.toLowerCase().localeCompare(b.file.toLowerCase());
 		return byFile || a.line - b.line || a.rule_id.localeCompare(b.rule_id) || a.message.localeCompare(b.message);
@@ -104,7 +111,7 @@ try {
 					filesChecked,
 					totalTokens,
 					warnings,
-					maxTokens: options.maxTokens,
+					maxTokens,
 				}),
 				null,
 				2,
