@@ -54,6 +54,25 @@ test('broken paths, links and commands are errors', () => {
 	assert.ok(issues.every((issue) => issue.severity === 'error'));
 });
 
+test('link targets with parentheses', () => {
+	const root = tempDir();
+	for (const name of ['guide_(old).md', 'part_(one_(two)).md', 'guide copy).md', 'main.md']) {
+		write(path.join(root, 'docs', name), '');
+	}
+	const file = path.join(root, 'AGENTS.md');
+	write(file, [
+		'See [guide](docs/guide_(old).md) and [main](docs/main.md).',
+		'See ![part](docs/part_(one_(two)).md#intro "Part (two [note](detail.md)").',
+		'See [copy](<docs/guide copy).md>).',
+		'See [missing](docs/guide_(new).md) and [next](docs/next.md).',
+	].join('\n'));
+	const { issues } = lintFiles([file], { root });
+	assert.deepEqual(issues.map(issue => [issue.line, issue.message]), [
+		[4, 'Link target "docs/guide_(new).md" does not exist'],
+		[4, 'Link target "docs/next.md" does not exist'],
+	]);
+});
+
 test('duplicate headings, lines and conflicting rules are reported', () => {
 	const root = tempDir();
 	write(
