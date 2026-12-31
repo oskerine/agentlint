@@ -198,6 +198,18 @@ def test_slash_phrases_and_generated_paths_are_not_missing(tmp_path: Path) -> No
     assert any("src/missing.py" in message for message in messages)
 
 
+def test_apostrophes_in_conflict_checks(tmp_path: Path) -> None:
+    def conflicts(text: str) -> list[Issue]:
+        issues, _ = lint_text(text, display_path="AGENTS.md", file_dir=tmp_path, root=tmp_path)
+        return [issue for issue in issues if issue.rule_id == "AGL-CONFLICT-001"]
+
+    for word in ("Don't", "Don\u2019t"):
+        found = conflicts(f"- Always run tests before merging.\n- {word} run tests before merging.")
+        assert [issue.line for issue in found] == [2]
+        assert word in found[0].message
+        assert not conflicts(f"- {word} use tabs.\n- Use spaces.")
+
+
 def test_negated_style_rules_are_consistent(tmp_path: Path) -> None:
     write(
         tmp_path / "AGENTS.md",

@@ -201,6 +201,21 @@ test('slash phrases and generated paths are not missing files', () => {
 	assert.ok(messages.some((message) => message.includes('src/missing.py')));
 });
 
+test('apostrophes in conflict checks', () => {
+	const root = tempDir();
+	function conflicts(text) {
+		const { issues } = lintText(text, { displayPath: 'AGENTS.md', fileDir: root, root });
+		return issues.filter((issue) => issue.rule_id === 'AGL-CONFLICT-001');
+	}
+
+	for (const word of ["Don't", 'Don\u2019t']) {
+		const found = conflicts(`- Always run tests before merging.\n- ${word} run tests before merging.`);
+		assert.deepEqual(found.map((issue) => issue.line), [2]);
+		assert.ok(found[0].message.includes(word));
+		assert.deepEqual(conflicts(`- ${word} use tabs.\n- Use spaces.`), []);
+	}
+});
+
 test('negated style rules are consistent', () => {
 	const root = tempDir();
 	write(path.join(root, 'AGENTS.md'), '# Rules\n\n- Never use tabs for indentation.\n- Use spaces for indentation.\n');

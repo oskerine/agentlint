@@ -94,7 +94,7 @@ The composite action sets up Python, installs the package bundled with the actio
 | `AGL-CMD-002` | error | A `make <target>` is not defined in the nearest `Makefile` | Add the target or update the command |
 | `AGL-DUP-001` | warning | The same instruction line appears more than once in a file | Keep one copy and link to it |
 | `AGL-DUP-002` | warning | The same Markdown heading appears more than once under the same parent section | Merge or rename the section |
-| `AGL-CONFLICT-001` | error | Opposing directives (`Always use tabs` vs `Never use tabs`, `use tabs` vs `use spaces`, single vs double quotes) | Keep one directive or scope it |
+| `AGL-CONFLICT-001` | error | Opposing directives (`Always use tabs` vs `Never use tabs`, `use tabs` vs `use spaces`, single vs double quotes). Both `Don't` and `Don’t` count as negation. | Keep one directive or scope it |
 | `AGL-TOKEN-001` | warning | File exceeds the estimated token budget (default 2000, `--max-tokens`) | Move details into linked docs or trim repetition |
 | `AGL-IO-001` | error | Instruction file is not readable UTF-8 | Check the file encoding |
 
