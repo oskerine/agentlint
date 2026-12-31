@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Check the complete path of Markdown links and images with balanced parentheses in both CLIs. Missing files now show the full destination in `AGL-PATH-001`.
+
 ## 0.2.0 (2026-12-26)
 
 - Discover Cursor rule files (`.cursor/rules/**/*.mdc`, `.cursor/rules/**/*.md` and the legacy `.cursorrules`), Windsurf rule files (`.windsurfrules` and `.windsurf/rules/**/*.md`) and Cline rule files (`.clinerules` and `.clinerules/**/*.md`) automatically, including nested copies, with the same skipped directories as before.

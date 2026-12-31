@@ -5,7 +5,7 @@ import { isRuleFile, stripFrontMatter } from './discovery.mjs';
 import { GitIgnore, isGeneratedOrIgnored, isSlashPhrase } from './ignore.mjs';
 import { applySuppressions } from './suppress.mjs';
 
-const LINK_RE = /!?\[[^\]]*\]\(([^)]+)\)/g;
+const LINK_START_RE = /!?\[[^\]]*\]\(\s*/g;
 const INLINE_CODE_RE = /`([^`\n]+)`/g;
 const HEADING_RE = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
 const PATH_EXT_RE = /\.(?:md|markdown|py|pyi|ts|tsx|js|jsx|mjs|cjs|json|jsonc|ya?ml|toml|ini|cfg|sh|bash|zsh|ps1|bat|cmd|go|rs|rb|java|kt|swift|c|cc|cpp|h|hpp|css|scss|html|htm|txt|lock|sql|proto|graphql|tf|tfvars)$/i;
@@ -554,6 +554,41 @@ function looksLikePath(token) {
 	return PATH_EXT_RE.test(value);
 }
 
+// Count parentheses only in bare destinations, outside link titles.
+function* linkTargets(line) {
+	const linkRe = new RegExp(LINK_START_RE.source, 'g');
+	let match;
+	while ((match = linkRe.exec(line)) !== null) {
+		let start = linkRe.lastIndex;
+		let end = start;
+		if (line[start] === '<') {
+			start++;
+			end = line.indexOf('>', start);
+			if (end === -1) continue;
+		} else {
+			let depth = 0;
+			while (end < line.length && !/\s/.test(line[end])) {
+				if (line[end] === '(') {
+					depth++;
+				} else if (line[end] === ')') {
+					if (depth === 0) break;
+					depth--;
+				}
+				end++;
+			}
+			if (depth) {
+				linkRe.lastIndex = end;
+				continue;
+			}
+		}
+
+		const close = line.indexOf(')', end);
+		if (close === -1) break;
+		yield line.slice(start, end);
+		linkRe.lastIndex = close + 1;
+	}
+}
+
 function targetExists(token, fileDir, root) {
 	let target = token.trim().replace(/^["']|["']$/g, '');
 	try {
@@ -791,19 +826,14 @@ export function lintText(
 	}
 
 	for (const [number, line] of content) {
-		const linkRe = new RegExp(LINK_RE.source, 'g');
-		let match;
-		while ((match = linkRe.exec(line)) !== null) {
-			const rawTarget = match[1].trim();
-			let target;
-			if (rawTarget.startsWith('<')) target = rawTarget.slice(1).split('>')[0];
-			else target = rawTarget ? rawTarget.split(/\s+/)[0] : '';
+		for (const target of linkTargets(line)) {
 			if (!target || /^(?:https?:\/\/|mailto:|tel:|data:|#)/.test(target)) continue;
 			if (target.startsWith('/') || target.startsWith('~')) continue;
 			if (!PLACEHOLDER_RE.test(target) && pathMissing(target, fileDir, root, ignore)) {
 				add('AGL-PATH-001', 'error', number, `Link target "${target}" does not exist`, 'Fix the path, restore the file, or remove the link.');
 			}
 		}
+		let match;
 		const inlineRe = new RegExp(INLINE_CODE_RE.source, 'g');
 		while ((match = inlineRe.exec(line)) !== null) {
 			const spanStart = match.index + 1;

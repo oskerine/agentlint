@@ -50,6 +50,23 @@ def test_broken_paths_links_and_commands_are_errors(tmp_path: Path) -> None:
     assert {issue.severity for issue in issues} == {"error"}
 
 
+def test_link_targets_with_parentheses(tmp_path: Path) -> None:
+    for name in ("guide_(old).md", "part_(one_(two)).md", "guide copy).md", "main.md"):
+        write(tmp_path / "docs" / name, "")
+    write(
+        tmp_path / "AGENTS.md",
+        "See [guide](docs/guide_(old).md) and [main](docs/main.md).\n"
+        'See ![part](docs/part_(one_(two)).md#intro "Part (two [note](detail.md)").\n'
+        "See [copy](<docs/guide copy).md>).\n"
+        "See [missing](docs/guide_(new).md) and [next](docs/next.md).\n",
+    )
+    issues, _, _ = lint_files([tmp_path / "AGENTS.md"], root=tmp_path)
+    assert [(issue.line, issue.message) for issue in issues] == [
+        (4, 'Link target "docs/guide_(new).md" does not exist'),
+        (4, 'Link target "docs/next.md" does not exist'),
+    ]
+
+
 def test_duplicate_headings_lines_and_conflicting_rules(tmp_path: Path) -> None:
     write(
         tmp_path / "CLAUDE.md",

@@ -98,7 +98,7 @@ The composite action sets up Python, installs the package bundled with the actio
 | `AGL-TOKEN-001` | warning | File exceeds the estimated token budget (default 2000, `--max-tokens`) | Move details into linked docs or trim repetition |
 | `AGL-IO-001` | error | Instruction file is not readable UTF-8 | Check the file encoding |
 
-The parser understands fenced code blocks, inline code, Markdown links, bullets and numbered rules. Commands are checked in shell-like fenced blocks and inline code: `npm`/`pnpm`/`yarn`/`bun` scripts and `make` targets. Common English phrases such as `make sure` are not treated as Make targets. Slash phrases such as `and/or`, `read/write` and `CI/CD` are not treated as file paths. Missing paths under generated directories (`dist/`, `coverage/`, `build/`, …) or covered by the repo `.gitignore` are ignored.
+The parser understands fenced code blocks, inline code, Markdown links, bullets and numbered rules. Link destinations can contain balanced parentheses, as in `[guide](docs/guide_(old).md)`. Commands are checked in shell-like fenced blocks and inline code: `npm`/`pnpm`/`yarn`/`bun` scripts and `make` targets. Common English phrases such as `make sure` are not treated as Make targets. Slash phrases such as `and/or`, `read/write` and `CI/CD` are not treated as file paths. Missing paths under generated directories (`dist/`, `coverage/`, `build/`, …) or covered by the repo `.gitignore` are ignored.
 
 Package lookup walks upward from the instruction file to the scan root and unions scripts from each `package.json`, so a nested workspace file can reference a root script. Makefile lookup still uses the nearest Makefile.
 

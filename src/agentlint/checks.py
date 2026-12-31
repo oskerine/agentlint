@@ -15,7 +15,7 @@ from .models import Issue
 from .suppress import apply_suppressions
 from .tokens import estimate_tokens
 
-_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
+_LINK_START_RE = re.compile(r"!?\[[^\]]*\]\(\s*")
 _INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 _PATH_EXT_RE = re.compile(
@@ -690,6 +690,38 @@ def _looks_like_path(token: str) -> bool:
     return bool(_PATH_EXT_RE.search(value))
 
 
+def _link_targets(line: str) -> Iterable[str]:
+    """Count parentheses only in bare destinations, outside link titles."""
+    offset = 0
+    while match := _LINK_START_RE.search(line, offset):
+        start = end = match.end()
+        if line.startswith("<", start):
+            start += 1
+            end = line.find(">", start)
+            if end == -1:
+                offset = start
+                continue
+        else:
+            depth = 0
+            while end < len(line) and not line[end].isspace():
+                if line[end] == "(":
+                    depth += 1
+                elif line[end] == ")":
+                    if depth == 0:
+                        break
+                    depth -= 1
+                end += 1
+            if depth:
+                offset = end
+                continue
+
+        close = line.find(")", end)
+        if close == -1:
+            break
+        yield line[start:end]
+        offset = close + 1
+
+
 def _target_exists(token: str, file_dir: Path, root: Path) -> bool:
     target = unquote(token.strip().strip("\"'"))
     target = target.split("#", 1)[0].split("?", 1)[0]
@@ -1063,12 +1095,7 @@ def lint_text(
         last_number, last_line = number, line
 
     for number, line in content:
-        for match in _LINK_RE.finditer(line):
-            raw_target = match.group(1).strip()
-            if raw_target.startswith("<"):
-                target = raw_target[1:].split(">", 1)[0]
-            else:
-                target = raw_target.split()[0] if raw_target else ""
+        for target in _link_targets(line):
             if not target or target.startswith(
                 ("http://", "https://", "mailto:", "tel:", "data:", "#")
             ):
