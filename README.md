@@ -39,6 +39,10 @@ npx --yes github:oskerine/agentlint
 # Python (from this GitHub repository)
 uvx --from git+https://github.com/oskerine/agentlint agentlint
 
+# list every rule ID, default severity and description (no scanning)
+agentlint --list-rules
+agentlint --list-rules --format json
+
 # check a path and print JSON for CI dashboards
 npx --yes github:oskerine/agentlint check . --format json
 uvx --from git+https://github.com/oskerine/agentlint agentlint check . --format json
