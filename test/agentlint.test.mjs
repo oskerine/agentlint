@@ -293,3 +293,17 @@ test('encoded link delimiters are part of the filename', () => {
 	const { issues } = lintFiles([file], { root });
 	assert.deepEqual(issues.map((issue) => issue.message), ['Link target "docs/index.md%3Fcopy" does not exist']);
 });
+
+test('line numbers and ranges are stripped for local path checks', () => {
+	const root = tempDir();
+	write(path.join(root, 'src/app.py'), '');
+	write(path.join(root, '.gitignore'), 'artifacts/\n');
+	const text = [
+		'[one](src/missing.py:42) [range](src/other.py:42-50)',
+		'`src/third.py:42` `src/fourth.py:42-50`',
+		'[ok](src/app.py:42) `src/app.py:42-50`',
+		'[url](https://example.org:42) `src/:name.py:42` `artifacts/out.py:42`',
+	].join('\n');
+	const { issues } = lintText(text, { displayPath: 'AGENTS.md', fileDir: root, root });
+	assert.deepEqual(issues.filter(i => i.rule_id === 'AGL-PATH-001').map(i => i.line), [1, 1, 2, 2]);
+});

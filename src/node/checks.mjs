@@ -190,6 +190,7 @@ const EXTRA_SLASH_PHRASES = new Set([
 	'prod/staging', 'staging/prod', 'dev/prod', 'prod/dev', 'light/dark', 'dark/light',
 	'frontend/backend', 'client/server',
 ]);
+const LINE_SUFFIX_RE = /:\d+(?:-\d+)?$/;
 const PLACEHOLDER_RE = /(?:<[^>]*>|\{[^}]*\}|\[[^\]]*\]|\*|\.{3}|\u2026|(?:^|[/_.-])(?:YOUR|EXAMPLE)[_.-]|(?:^|\/)path\/to\/|:|\\|\$)/i;
 const BARE_EXT_RE = /^\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+$|^\.[A-Za-z0-9]+$/;
 const URL_SCHEME_PREFIXES = [
@@ -813,7 +814,7 @@ function looksLikePath(token) {
 	if ([...URL_SCHEME_PREFIXES, '#', '@'].some((p) => value.startsWith(p))) return false;
 	if (/[?*<>{}[\]()|$=]/.test(value)) return false;
 	if (value.startsWith('~') || value.startsWith('/') || value.startsWith('-')) return false;
-	value = value.replace(/:\d+(?:-\d+)?$/, '');
+	value = value.replace(LINE_SUFFIX_RE, '');
 	if (!value) return false;
 	if (isSlashPhrase(value)) return false;
 	if (value.startsWith('./') || value.startsWith('../')) return true;
@@ -829,7 +830,7 @@ function targetExists(token, fileDir, root, repoIndex = null) {
 	} catch {
 		/* keep raw */
 	}
-	target = target.replace(/:\d+(?:-\d+)?$/, '');
+	target = target.replace(LINE_SUFFIX_RE, '');
 	if (!target) return true;
 	for (const base of [fileDir, root]) {
 		try {
@@ -1097,7 +1098,8 @@ export function lintText(
 			else target = rawTarget ? rawTarget.split(/\s+/)[0] : '';
 			if (!target || [...URL_SCHEME_PREFIXES, '#'].some((p) => target.startsWith(p))) continue;
 			if (target.startsWith('/') || target.startsWith('~')) continue;
-			if (!inRemovedSection && !isPlaceholder(target, true) && pathMissing(target, fileDir, root, ignore, index)) {
+			const linkPath = target.replace(LINE_SUFFIX_RE, '');
+			if (!inRemovedSection && !isPlaceholder(linkPath, true) && pathMissing(linkPath, fileDir, root, ignore, index)) {
 				add('AGL-PATH-001', 'error', number, `Link target "${target}" does not exist`, 'Fix the path, restore the file, or remove the link.');
 			}
 		}
@@ -1108,10 +1110,11 @@ export function lintText(
 			let tokenMatch;
 			while ((tokenMatch = tokenRe.exec(match[1])) !== null) {
 				const token = tokenMatch[0];
-				const cleaned = token.trim().replace(/^["']+|["']+$/g, '').replace(/[.,;:]+$/, '').replace(/^["']+|["']+$/g, '');
-				if (!looksLikePath(cleaned)) continue;
-				const offset = spanStart + tokenMatch.index + token.indexOf(cleaned);
-				if (skipPathReference(cleaned, line, offset, offset + cleaned.length, fileDir, root, previousLines.get(number) ?? '')) continue;
+				const reference = token.trim().replace(/^["']+|["']+$/g, '').replace(/[.,;:]+$/, '').replace(/^["']+|["']+$/g, '');
+				const cleaned = reference.replace(LINE_SUFFIX_RE, '');
+				if (cleaned.includes(':') || !looksLikePath(cleaned)) continue;
+				const offset = spanStart + tokenMatch.index + token.indexOf(reference);
+				if (skipPathReference(cleaned, line, offset, offset + reference.length, fileDir, root, previousLines.get(number) ?? '')) continue;
 				if (cleaned.includes('/') && !cleaned.startsWith('./') && !cleaned.startsWith('../') && !PATH_EXT_RE.test(cleaned)) {
 					const firstSeg = cleaned.split('/', 1)[0].toLowerCase();
 					if (index.getPackageDependencies().has(firstSeg) && !isDir(path.join(fileDir, firstSeg)) && !isDir(path.join(root, firstSeg))) {
@@ -1128,7 +1131,7 @@ export function lintText(
 				}
 				if (!inRemovedSection && pathMissing(cleaned, fileDir, root, ignore, index)) {
 					if (bare && matches.length) continue;
-					add('AGL-PATH-001', 'error', number, `Path "${cleaned}" does not exist`, 'Fix the path, restore the file, or remove the reference.');
+					add('AGL-PATH-001', 'error', number, `Path "${reference}" does not exist`, 'Fix the path, restore the file, or remove the reference.');
 				}
 			}
 		}

@@ -138,6 +138,7 @@ Keep `vendor/lib.js` for the bootstrap snippet. <!-- agentlint-disable-line AGL-
 - `agentlint-disable-next-line` applies to the following line.
 - `agentlint-disable-line` applies to the same line.
 - Omit rule IDs to disable or enable every rule. Multiple IDs can be separated by spaces or commas.
+- Comments shown as code, inside fenced code blocks or inline code spans, are ignored so documentation examples cannot suppress findings. A real comment placed after an inline code span on the same line still works.
 
 ## CLI
 

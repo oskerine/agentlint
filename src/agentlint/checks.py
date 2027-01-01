@@ -503,6 +503,7 @@ _EXTRA_SLASH_PHRASES = {
     "frontend/backend",
     "client/server",
 }
+_LINE_SUFFIX_RE = re.compile(r":\d+(?:-\d+)?$")
 _PLACEHOLDER_RE = re.compile(
     r"(?:<[^>]*>|\{[^}]*\}|\[[^\]]*\]|\*|\.{3}|\u2026|(?:^|[/_.-])(?:YOUR|EXAMPLE)[_.-]"
     r"|(?:^|/)path/to/|:|\\|\$)",
@@ -1048,7 +1049,7 @@ def _looks_like_path(token: str) -> bool:
         return False
     if value.startswith(("~", "/")) or value.startswith("-"):
         return False
-    value = re.sub(r":\d+(?:-\d+)?$", "", value)
+    value = _LINE_SUFFIX_RE.sub("", value)
     if not value:
         return False
     if is_slash_phrase(value):
@@ -1065,7 +1066,7 @@ def _target_exists(
 ) -> bool:
     target = token.strip().strip("\"'")
     target = unquote(target.split("#", 1)[0].split("?", 1)[0])
-    target = re.sub(r":\d+(?:-\d+)?$", "", target)
+    target = _LINE_SUFFIX_RE.sub("", target)
     if not target:
         return True
     for base in (file_dir, root):
@@ -1498,10 +1499,11 @@ def lint_text(
                 continue
             if target.startswith("/") or target.startswith("~"):
                 continue
+            path = _LINE_SUFFIX_RE.sub("", target)
             if (
                 not in_removed_section
-                and not _is_placeholder(target, is_link=True)
-                and _path_missing(target, file_dir, root, ignore, index)
+                and not _is_placeholder(path, is_link=True)
+                and _path_missing(path, file_dir, root, ignore, index)
             ):
                 add(
                     "AGL-PATH-001",
@@ -1514,15 +1516,16 @@ def lint_text(
             span_start = match.start(1)
             for token_match in re.finditer(r"\S+", match.group(1)):
                 token = token_match.group(0)
-                cleaned = token.strip("\"'").rstrip(".,;:").strip("\"'")
-                if not _looks_like_path(cleaned):
+                reference = token.strip("\"'").rstrip(".,;:").strip("\"'")
+                cleaned = _LINE_SUFFIX_RE.sub("", reference)
+                if ":" in cleaned or not _looks_like_path(cleaned):
                     continue
-                offset = span_start + token_match.start() + token.find(cleaned)
+                offset = span_start + token_match.start() + token.find(reference)
                 if _skip_path_reference(
                     cleaned,
                     line,
                     offset,
-                    offset + len(cleaned),
+                    offset + len(reference),
                     file_dir,
                     root,
                     previous_lines.get(number, ""),
@@ -1562,7 +1565,7 @@ def lint_text(
                         "AGL-PATH-001",
                         "error",
                         number,
-                        f'Path "{cleaned}" does not exist',
+                        f'Path "{reference}" does not exist',
                         "Fix the path, restore the file, or remove the reference.",
                     )
 
