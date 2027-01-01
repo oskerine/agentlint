@@ -240,7 +240,104 @@ _PM_TOOL_BINARIES = {
     "supabase",
     "next",
     "nx",
+    "changeset",
+    "changesets",
+    "wrangler",
+    "drizzle-kit",
+    "prisma",
+    "storybook",
+    "astro",
+    "nuxt",
+    "svelte-kit",
+    "cypress",
+    "knip",
+    "oxlint",
+    "oxfmt",
+    "typedoc",
+    "tsup",
+    "unbuild",
+    "tsdown",
+    "rimraf",
+    "concurrently",
+    "husky",
+    "lint-staged",
+    "swc",
+    "babel",
+    "nodemon",
+    "pm2",
+    "serve",
 }
+_PM_PROSE_WORDS = {
+    "or",
+    "and",
+    "not",
+    "only",
+    "monorepo",
+    "monorepos",
+    "repo",
+    "repos",
+    "project",
+    "projects",
+    "package",
+    "packages",
+    "workspace",
+    "workspaces",
+    "instead",
+    "here",
+    "too",
+    "also",
+    "for",
+    "with",
+    "to",
+    "from",
+    "in",
+    "on",
+    "is",
+    "are",
+    "will",
+    "can",
+    "should",
+    "must",
+    "if",
+    "when",
+    "that",
+    "this",
+    "it",
+    "as",
+    "by",
+    "at",
+    "of",
+    "the",
+    "a",
+    "an",
+    "over",
+    "vs",
+    "versus",
+    "rather",
+    "than",
+    "still",
+    "just",
+    "never",
+    "always",
+    "scripts",
+    "script",
+    "commands",
+    "command",
+    "cli",
+    "tool",
+    "tools",
+    "manager",
+    "lockfile",
+    "lock",
+    "cache",
+    "store",
+    "registry",
+    "version",
+}
+_PM_PROSE_BEFORE_RE = re.compile(
+    r"\b(?:uses?|using|prefer|with|via|from|not|or|and|for|like|vs\.?|versus|over|instead\s+of|only)\s+$",
+    re.IGNORECASE,
+)
 _PM_EXTRA_BUILTINS = {
     "upgrade",
     "env",
@@ -309,15 +406,17 @@ def _package_script_from_tokens(tokens: list[str]) -> str | None:
     if index >= len(tokens):
         return None
     name = tokens[index]
+    lowered = name.lower()
+    if lowered in _PM_TOOL_BINARIES:
+        return None
     if not saw_run:
-        lowered = name.lower()
         if lowered in _PM_EXEC_WORDS:
             return None
         if lowered in _PACKAGE_BUILTINS and lowered not in {"test", "start", "stop", "restart"}:
             return None
         if lowered in _PM_EXTRA_BUILTINS and lowered not in {"test", "start", "stop", "restart"}:
             return None
-        if lowered in _PM_TOOL_BINARIES:
+        if lowered in _PM_PROSE_WORDS or (name.isupper() and len(name) >= 2 and name.isalpha()):
             return None
     if any(tok.split("=", 1)[0] in {"-e", "--eval", "--print", "-p"} for tok in tokens[:index]):
         # bun -e/--print evaluate inline code; the remaining words are program text.
@@ -330,7 +429,7 @@ def _package_script_from_tokens(tokens: list[str]) -> str | None:
         return None
     if name.endswith(("-", ":", "/", ".")):
         return None
-    if "/" in name and _SCRIPT_FILE_EXT_RE.search(name):
+    if _SCRIPT_FILE_EXT_RE.search(name):
         return None
     if "/" in name and name.startswith("./"):
         return None
@@ -342,9 +441,15 @@ def _package_script_from_tokens(tokens: list[str]) -> str | None:
 def _package_mentions(text: str) -> Iterable[str]:
     for segment in _split_command_segments(text):
         for match in _PM_START_RE.finditer(segment):
+            before = segment[: match.start()]
             rest = segment[match.end() :]
             if not rest[:1].isspace():
                 # e.g. "pnpm@10.33.2" or "npm-run-all" is not a package manager invocation.
+                continue
+            first_word = (
+                rest.split()[0].strip("\"'()\u0060").rstrip(",\u0060") if rest.split() else ""
+            )
+            if first_word not in _PM_RUN_WORDS and _PM_PROSE_BEFORE_RE.search(before):
                 continue
             tokens = []
             for raw in rest.split():
@@ -403,7 +508,94 @@ _PLACEHOLDER_RE = re.compile(
     r"|(?:^|/)path/to/|:|\\|\$)",
     re.IGNORECASE,
 )
-_BARE_EXT_RE = re.compile(r"^\.[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)?$")
+_BARE_EXT_RE = re.compile(r"^\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+$|^\.[A-Za-z0-9]+$")
+_URL_SCHEME_PREFIXES = (
+    "http://",
+    "https://",
+    "ftp://",
+    "ws://",
+    "wss://",
+    "ssh://",
+    "git://",
+    "file://",
+    "mailto:",
+    "tel:",
+    "data:",
+)
+_PLACEHOLDER_PATH_RE = re.compile(
+    r"(?:^path/to(?:/|$)|\b(?:YYYY|MM|DD)[-_](?:MM|DD|YYYY)\b|"
+    r"^\./(?:module|file|example|component|service|utils?)$)",
+    re.IGNORECASE,
+)
+_PLACEHOLDER_STEM_RE = re.compile(
+    r"^(?:foo|bar|baz|qux|example|sample|demo|dummy|placeholder|template|"
+    r"kebab-case|snake_case|camel-?case|pascal-?case|"
+    r"my[-_]?(?:file|app|module|component|service|plugin|test|script|package)|"
+    r"your[-_]?(?:file|app|module|component|service|plugin|test|script|package)|"
+    r"name|filename|specific_test|newcommand)(?:\.[A-Za-z0-9_-]+)*$",
+    re.IGNORECASE,
+)
+_PLACEHOLDER_PASCAL_RE = re.compile(r"^(?:Your|My)[A-Z][A-Za-z0-9]*(?:\.[A-Za-z0-9_-]+)*$")
+_DOMAIN_MODULE_RE = re.compile(
+    r"^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|dev|app|ai|co|edu|gov|gg|me|in|xyz|sh|rs|uk|de|fr|jp|cn|cloud|tech|tools|pkg)/",
+    re.IGNORECASE,
+)
+_ALL_CAPS_SLASH_RE = re.compile(r"^[A-Z0-9_]{2,}(?:/[A-Z0-9_]{2,})+$")
+_TAILWIND_OPACITY_RE = re.compile(
+    r"^(?:bg|text|border|ring|fill|stroke|from|via|to|divide|outline|shadow|"
+    r"accent|caret|decoration|placeholder)-[a-z0-9-]+/\d{1,3}$"
+)
+_ARITY_RE = re.compile(r"^[a-z_][a-z0-9_?!]*/\d{1,2}$")
+_BRANCH_PREFIXES = {
+    "feature",
+    "feat",
+    "fix",
+    "bugfix",
+    "hotfix",
+    "chore",
+    "release",
+    "claude",
+    "codex",
+    "copilot",
+    "cursor",
+    "devin",
+    "agent",
+    "ci",
+    "docs",
+    "refactor",
+    "test",
+    "perf",
+    "wip",
+}
+_REMOVED_HEADING_RE = re.compile(
+    r"\b(?:removed|deleted|deprecated|legacy\s+files?|changelog|migration\s+history)\b",
+    re.IGNORECASE,
+)
+_GENERIC_BARE_AFTER_RE = re.compile(
+    r"^\s*(?:\x60|\*|_)*\s*(?:files?|configs?|manifests?|templates?|entries|directories|folders)\b",
+    re.IGNORECASE,
+)
+_GENERIC_BARE_BEFORE_RE = re.compile(
+    r"\b(?:each|every|any|a|an|root|appropriate|new|create|creating|per[-\s]+\w+)\s+(?:\x60|\*|_)*$",
+    re.IGNORECASE,
+)
+_TEMPLATE_DIR_NAMES = {"templates", "template", "archetypes", "scaffolds", "boilerplates"}
+_DOC_DIR_NAMES = {"docs", "doc", "documentation", "user-guide", "user-guide-zh"}
+_DUP_METADATA_RE = re.compile(
+    r"^(?:impact|version|placeholders|status|priority|category|severity|"
+    r"author|license|owner|stage|phase|type|tags|level)\s*:",
+    re.IGNORECASE,
+)
+_PROJECT_MANIFESTS = {
+    "package.json",
+    "pyproject.toml",
+    "Cargo.toml",
+    "go.mod",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "setup.py",
+}
 _NEGATED_BEFORE_RE = re.compile(
     r"(?:\bno\b|\bwithout\b|\bnot\s+(?:use|using|have|create|need)\b|"
     r"\b(?:doesn['\u2019]t|does\s+not|don['\u2019]t|do\s+not|never)\s+"
@@ -506,6 +698,8 @@ class RepoIndex:
         self._nested_scripts: set[str] | None = None
         self._has_package: bool | None = None
         self._nested_targets: set[str] | None = None
+        self._workspace_roots: list[Path] | None = None
+        self._package_deps: set[str] | None = None
 
     def _walk(self) -> Iterable[tuple[Path, list[str], list[str]]]:
         for current, dirnames, filenames in os.walk(self.root, followlinks=False):
@@ -532,18 +726,35 @@ class RepoIndex:
 
     def _scan_manifests(self) -> None:
         scripts: set[str] = set()
+        deps: set[str] = set()
         targets: set[str] = set()
         has_package = False
         for current, _dirs, filenames in self._walk():
             if "package.json" in filenames:
                 has_package = True
-                found = _package_scripts(current / "package.json")
+                pkg_path = current / "package.json"
+                found = _package_scripts(pkg_path)
                 if found:
                     scripts.update(found)
+                try:
+                    data = json.loads(pkg_path.read_text(encoding="utf-8"))
+                    if isinstance(data, dict):
+                        for field in (
+                            "dependencies",
+                            "devDependencies",
+                            "peerDependencies",
+                            "optionalDependencies",
+                        ):
+                            block = data.get(field)
+                            if isinstance(block, dict):
+                                deps.update(k.lower() for k in block if isinstance(k, str))
+                except (OSError, ValueError):
+                    pass
             for filename in filenames:
                 if filename in ("Makefile", "makefile", "GNUmakefile") or filename.endswith(".mk"):
                     targets.update(_make_targets(current / filename, self.root))
         self._nested_scripts = scripts
+        self._package_deps = deps
         self._has_package = has_package
         self._nested_targets = targets
 
@@ -552,6 +763,12 @@ class RepoIndex:
         if self._nested_scripts is None:
             self._scan_manifests()
         return self._nested_scripts or set()
+
+    @property
+    def package_dependencies(self) -> set[str]:
+        if self._package_deps is None:
+            self._scan_manifests()
+        return self._package_deps or set()
 
     @property
     def has_any_package(self) -> bool:
@@ -565,13 +782,166 @@ class RepoIndex:
             self._scan_manifests()
         return self._nested_targets or set()
 
+    def _expand_workspace_globs(self, patterns: Sequence[str], out: set[Path]) -> None:
+        for raw in patterns:
+            pat = raw.strip().strip("\"'").lstrip("./").rstrip("/")
+            if not pat or pat.startswith("!"):
+                continue
+            if any(ch in pat for ch in "*?["):
+                try:
+                    for match in self.root.glob(pat):
+                        if match.is_dir():
+                            out.add(match)
+                except (OSError, ValueError):
+                    continue
+            else:
+                candidate = self.root / pat
+                if _is_dir(candidate):
+                    out.add(candidate)
+
+    def _declared_workspace_roots(self) -> set[Path]:
+        found: set[Path] = set()
+        pkg = self.root / "package.json"
+        if pkg.is_file():
+            try:
+                data = json.loads(pkg.read_text(encoding="utf-8"))
+                ws = data.get("workspaces")
+                if isinstance(ws, list):
+                    self._expand_workspace_globs([x for x in ws if isinstance(x, str)], found)
+                elif isinstance(ws, dict) and isinstance(ws.get("packages"), list):
+                    self._expand_workspace_globs(
+                        [x for x in ws["packages"] if isinstance(x, str)], found
+                    )
+            except (OSError, ValueError, TypeError):
+                pass
+        pnpm_ws = self.root / "pnpm-workspace.yaml"
+        if pnpm_ws.is_file():
+            try:
+                in_packages = False
+                patterns: list[str] = []
+                for raw_line in pnpm_ws.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    stripped = raw_line.strip()
+                    if not stripped or stripped.startswith("#"):
+                        continue
+                    if stripped.startswith("packages:"):
+                        in_packages = True
+                        continue
+                    if in_packages:
+                        if raw_line[:1].isspace() or stripped.startswith("-"):
+                            if stripped.startswith("-"):
+                                patterns.append(stripped[1:].strip())
+                        else:
+                            in_packages = False
+                self._expand_workspace_globs(patterns, found)
+            except OSError:
+                pass
+        go_work = self.root / "go.work"
+        if go_work.is_file():
+            try:
+                in_use = False
+                for raw_line in go_work.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    stripped = raw_line.split("//", 1)[0].strip()
+                    if not stripped:
+                        continue
+                    if stripped.startswith("use ("):
+                        in_use = True
+                        continue
+                    if in_use:
+                        if stripped == ")":
+                            in_use = False
+                            continue
+                        self._expand_workspace_globs([stripped], found)
+                    elif stripped.startswith("use "):
+                        self._expand_workspace_globs([stripped[4:].strip()], found)
+            except OSError:
+                pass
+        cargo = self.root / "Cargo.toml"
+        if cargo.is_file():
+            try:
+                text = cargo.read_text(encoding="utf-8", errors="ignore")
+                ws_match = re.search(r"\[workspace\](.*?)(?:\n\[|\Z)", text, re.DOTALL)
+                if ws_match:
+                    mem_match = re.search(r"members\s*=\s*\[(.*?)\]", ws_match.group(1), re.DOTALL)
+                    if mem_match:
+                        members = re.findall(r'["\x27]([^"\x27]+)["\x27]', mem_match.group(1))
+                        self._expand_workspace_globs(members, found)
+            except OSError:
+                pass
+        return found
+
+    def workspace_roots(self) -> list[Path]:
+        if self._workspace_roots is None:
+            roots: set[Path] = self._declared_workspace_roots()
+            for current, dirnames, filenames in self._walk():
+                if any(name in _PROJECT_MANIFESTS for name in filenames):
+                    roots.add(current)
+                    if "src" in dirnames:
+                        roots.add(current / "src")
+                    if "pyproject.toml" in filenames or "setup.py" in filenames:
+                        for sub in dirnames:
+                            sub_dir = current / sub
+                            if (sub_dir / "__init__.py").is_file():
+                                roots.add(sub_dir)
+                            if sub == "src":
+                                try:
+                                    for entry in sub_dir.iterdir():
+                                        if entry.is_dir() and (entry / "__init__.py").is_file():
+                                            roots.add(entry)
+                                except OSError:
+                                    pass
+            for ws in list(roots):
+                if _is_dir(ws / "src"):
+                    roots.add(ws / "src")
+            self._workspace_roots = sorted(roots, key=lambda p: str(p))
+        return self._workspace_roots
+
 
 def _is_git_ref(value: str) -> bool:
     return bool(_GIT_REF_RE.match(value))
 
 
-def _is_placeholder(value: str) -> bool:
-    return bool(_PLACEHOLDER_RE.search(value))
+def _is_placeholder(value: str, *, is_link: bool = False) -> bool:
+    if _PLACEHOLDER_RE.search(value):
+        return True
+    if is_link:
+        return False
+    if _PLACEHOLDER_PATH_RE.search(value):
+        return True
+    cleaned = value.split("#", 1)[0].split("?", 1)[0]
+    cleaned = re.sub(r":\d+(?:-\d+)?$", "", cleaned)
+    basename = cleaned.rsplit("/", 1)[-1]
+    return bool(_PLACEHOLDER_STEM_RE.match(basename) or _PLACEHOLDER_PASCAL_RE.match(basename))
+
+
+def _is_template_file(display_path: str) -> bool:
+    parts = [p for p in display_path.replace("\\", "/").split("/") if p]
+    if len(parts) < 2:
+        return False
+    return bool({p.lower() for p in parts[:-1]} & _TEMPLATE_DIR_NAMES)
+
+
+def _is_template_or_doc_file(display_path: str) -> bool:
+    if _is_template_file(display_path):
+        return True
+    parts = [p for p in display_path.replace("\\", "/").split("/") if p]
+    if len(parts) < 2:
+        return False
+    dirs = {p.lower() for p in parts[:-1]}
+    return parts[-1] == "agents.md" and bool(dirs & _DOC_DIR_NAMES)
+
+
+def _is_generic_bare_mention(line: str, start: int, end: int) -> bool:
+    before = line[:start]
+    after = line[end:]
+    before = re.split(r"[.;!?]\s", before)[-1]
+    return bool(_GENERIC_BARE_AFTER_RE.search(after) or _GENERIC_BARE_BEFORE_RE.search(before))
+
+
+def _skip_duplicate_line(line: str) -> bool:
+    plain = _plain(line)
+    if plain.endswith(":"):
+        return True
+    return bool(_DUP_METADATA_RE.match(plain) and len(plain.split()) <= 8)
 
 
 def _is_extra_slash_phrase(value: str) -> bool:
@@ -672,7 +1042,7 @@ def _looks_like_path(token: str) -> bool:
     value = token.strip().strip("\"'")
     if not value or len(value) > 200 or any(ch.isspace() for ch in value):
         return False
-    if value.startswith(("http://", "https://", "mailto:", "tel:", "data:", "#", "@")):
+    if value.startswith(_URL_SCHEME_PREFIXES) or value.startswith(("#", "@")):
         return False
     if any(ch in value for ch in "*?<>{}[]()|$="):
         return False
@@ -690,7 +1060,9 @@ def _looks_like_path(token: str) -> bool:
     return bool(_PATH_EXT_RE.search(value))
 
 
-def _target_exists(token: str, file_dir: Path, root: Path) -> bool:
+def _target_exists(
+    token: str, file_dir: Path, root: Path, repo_index: RepoIndex | None = None
+) -> bool:
     target = unquote(token.strip().strip("\"'"))
     target = target.split("#", 1)[0].split("?", 1)[0]
     target = re.sub(r":\d+(?:-\d+)?$", "", target)
@@ -702,11 +1074,24 @@ def _target_exists(token: str, file_dir: Path, root: Path) -> bool:
                 return True
         except OSError:
             continue
+    if repo_index is not None and "/" in target and not target.startswith(("./", "../")):
+        for ws_root in repo_index.workspace_roots():
+            try:
+                if (ws_root / target).exists():
+                    return True
+            except OSError:
+                continue
     return False
 
 
-def _path_missing(token: str, file_dir: Path, root: Path, gitignore: GitIgnore) -> bool:
-    if _target_exists(token, file_dir, root):
+def _path_missing(
+    token: str,
+    file_dir: Path,
+    root: Path,
+    gitignore: GitIgnore,
+    repo_index: RepoIndex | None = None,
+) -> bool:
+    if _target_exists(token, file_dir, root, repo_index):
         return False
     return not is_generated_or_ignored(token, file_dir, root, gitignore)
 
@@ -918,6 +1303,26 @@ def _skip_path_reference(
         return True
     if _is_git_ref(cleaned) or _is_extra_slash_phrase(cleaned):
         return True
+    if (
+        _ALL_CAPS_SLASH_RE.match(cleaned)
+        or _TAILWIND_OPACITY_RE.match(cleaned)
+        or _ARITY_RE.match(cleaned)
+    ):
+        return True
+    if _DOMAIN_MODULE_RE.match(cleaned):
+        first_seg = cleaned.split("/", 1)[0]
+        if not _is_dir(file_dir / first_seg) and not _is_dir(root / first_seg):
+            return True
+    if "/" in cleaned and not cleaned.startswith(("./", "../")):
+        parts = cleaned.split("/")
+        if (
+            len(parts) == 2
+            and parts[0].lower() in _BRANCH_PREFIXES
+            and not _PATH_EXT_RE.search(parts[1])
+            and not _is_dir(file_dir / parts[0])
+            and not _is_dir(root / parts[0])
+        ):
+            return True
     if _mention_negated(line, start, end, previous):
         return True
     return _github_repo_reference(cleaned, line, file_dir, root, False)
@@ -951,7 +1356,7 @@ def lint_text(
 
     content, code = _in_fenced_blocks(text)
     tokens = estimate_tokens(text)
-    if tokens > max_tokens:
+    if tokens > max_tokens and not _is_template_or_doc_file(display_path):
         add(
             "AGL-TOKEN-001",
             "warning",
@@ -992,7 +1397,7 @@ def lint_text(
         if not stripped or stripped.startswith("|") or stripped.startswith("<!--"):
             continue
         normalized = _normalized_line(line)
-        if len(normalized) >= 12:
+        if len(normalized) >= 12 and not _skip_duplicate_line(line):
             if normalized in seen_lines:
                 add(
                     "AGL-DUP-001",
@@ -1062,20 +1467,42 @@ def lint_text(
         previous_lines[number] = last_line if number == last_number + 1 else ""
         last_number, last_line = number, line
 
+    is_template = _is_template_file(display_path)
+    path_heading_stack: list[tuple[int, str]] = []
+    in_removed_bold = False
     for number, line in content:
+        if is_template:
+            continue
+        stripped_line = line.strip()
+        heading = _HEADING_RE.match(stripped_line)
+        if heading:
+            level = len(heading.group(1))
+            title = heading.group(2).strip()
+            while path_heading_stack and path_heading_stack[-1][0] >= level:
+                path_heading_stack.pop()
+            path_heading_stack.append((level, title))
+            in_removed_bold = False
+            continue
+        if stripped_line.startswith("**") and stripped_line.rstrip(":").endswith("**"):
+            in_removed_bold = bool(_REMOVED_HEADING_RE.search(stripped_line))
+        in_removed_section = in_removed_bold or any(
+            _REMOVED_HEADING_RE.search(h) for _, h in path_heading_stack
+        )
         for match in _LINK_RE.finditer(line):
             raw_target = match.group(1).strip()
             if raw_target.startswith("<"):
                 target = raw_target[1:].split(">", 1)[0]
             else:
                 target = raw_target.split()[0] if raw_target else ""
-            if not target or target.startswith(
-                ("http://", "https://", "mailto:", "tel:", "data:", "#")
-            ):
+            if not target or target.startswith(_URL_SCHEME_PREFIXES) or target.startswith("#"):
                 continue
             if target.startswith("/") or target.startswith("~"):
                 continue
-            if not _is_placeholder(target) and _path_missing(target, file_dir, root, ignore):
+            if (
+                not in_removed_section
+                and not _is_placeholder(target, is_link=True)
+                and _path_missing(target, file_dir, root, ignore, index)
+            ):
                 add(
                     "AGL-PATH-001",
                     "error",
@@ -1087,7 +1514,7 @@ def lint_text(
             span_start = match.start(1)
             for token_match in re.finditer(r"\S+", match.group(1)):
                 token = token_match.group(0)
-                cleaned = token.strip("\"'").rstrip(".,;:")
+                cleaned = token.strip("\"'").rstrip(".,;:").strip("\"'")
                 if not _looks_like_path(cleaned):
                     continue
                 offset = span_start + token_match.start() + token.find(cleaned)
@@ -1101,9 +1528,25 @@ def lint_text(
                     previous_lines.get(number, ""),
                 ):
                     continue
+                if (
+                    "/" in cleaned
+                    and not cleaned.startswith(("./", "../"))
+                    and not _PATH_EXT_RE.search(cleaned)
+                ):
+                    first_seg = cleaned.split("/", 1)[0].lower()
+                    if (
+                        first_seg in index.package_dependencies
+                        and not _is_dir(file_dir / first_seg)
+                        and not _is_dir(root / first_seg)
+                    ):
+                        continue
                 bare = "/" not in cleaned and not cleaned.startswith(".")
                 matches = index.basename_paths(cleaned) if bare else []
                 if len(matches) >= 2:
+                    if (file_dir / cleaned).is_file():
+                        continue
+                    if _is_generic_bare_mention(line, offset, offset + len(cleaned)):
+                        continue
                     add(
                         "AGL-PATH-002",
                         "info",
@@ -1112,7 +1555,7 @@ def lint_text(
                         "Use a path relative to the instruction file or the repository root.",
                     )
                     continue
-                if _path_missing(cleaned, file_dir, root, ignore):
+                if not in_removed_section and _path_missing(cleaned, file_dir, root, ignore, index):
                     if bare and matches:
                         continue
                     add(
