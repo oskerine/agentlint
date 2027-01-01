@@ -48,18 +48,13 @@ def test_bare_filename_with_matches_in_several_directories_is_info(tmp_path: Pat
     )
 
 
-def test_bare_filename_next_to_instruction_file_is_ambiguous_when_duplicated(
+def test_bare_filename_next_to_instruction_file_resolves_unambiguously(
     tmp_path: Path,
 ) -> None:
     write(tmp_path / "AGENTS.md", "# Rules\n\nSee `config.json`.\n")
     write(tmp_path / "config.json", "{}")
     write(tmp_path / "pkg" / "config.json", "{}")
-    issues = lint(tmp_path)
-    assert [(i.rule_id, i.severity) for i in issues] == [("AGL-PATH-002", "info")]
-    assert issues[0].message == (
-        'Bare filename "config.json" matches 2 files in different directories: '
-        "config.json, pkg/config.json"
-    )
+    assert lint(tmp_path) == []
 
 
 def test_ambiguous_bare_filename_does_not_fail_default_gate(

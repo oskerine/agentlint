@@ -4,6 +4,14 @@
 
 - Keep encoded `#` and `?` characters in filenames when checking local links in Python and Node.
 
+## 0.3.0 (2026-12-31)
+
+- Reduce false positives in path checks (`AGL-PATH-001`): ignore placeholder and example paths (`path/to/...`, `foo.test.ts`, `example.py`, `kebab-case.ts`, `YourService.node.ts`, `memory/YYYY-MM-DD.md`), URL schemes, domain-qualified module paths, npm dependency subpath imports, git branch patterns, Tailwind opacity utilities, all-caps slash lists, function arity notation, and paths listed under removed/deprecated sections.
+- Resolve monorepo and workspace-relative paths across `package.json` workspaces, `pnpm-workspace.yaml`, `go.work`, `Cargo.toml` workspaces, and nested project manifests.
+- Resolve bare filenames unambiguously when a matching file sits in the same directory as the instruction file, and skip generic or plural prose mentions in `AGL-PATH-002`.
+- Reduce false positives in package script checks (`AGL-CMD-001`): ignore prose mentions of package managers, direct script file execution (`bun run server.ts`), and local CLI binaries invoked through `run` (`tsc`, `changeset`, and similar tools).
+- Skip token-budget and missing-path checks on template instruction files under `templates/` directories, and skip repeated structural lead-in labels and short metadata badges in `AGL-DUP-001`.
+
 ## 0.2.0 (2026-12-26)
 
 - Discover Cursor rule files (`.cursor/rules/**/*.mdc`, `.cursor/rules/**/*.md` and the legacy `.cursorrules`), Windsurf rule files (`.windsurfrules` and `.windsurf/rules/**/*.md`) and Cline rule files (`.clinerules` and `.clinerules/**/*.md`) automatically, including nested copies, with the same skipped directories as before.

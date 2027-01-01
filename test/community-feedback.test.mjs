@@ -58,17 +58,12 @@ test('bare filename with matches in several directories is an info finding', () 
 	);
 });
 
-test('bare filename next to the instruction file is ambiguous when duplicated', () => {
+test('bare filename next to the instruction file resolves unambiguously', () => {
 	const root = tempDir();
 	write(path.join(root, 'AGENTS.md'), '# Rules\n\nSee `config.json`.\n');
 	write(path.join(root, 'config.json'), '{}');
 	write(path.join(root, 'pkg', 'config.json'), '{}');
-	const issues = lint(root);
-	assert.deepEqual(summary(issues), [['AGL-PATH-002', 'info']]);
-	assert.equal(
-		issues[0].message,
-		'Bare filename "config.json" matches 2 files in different directories: config.json, pkg/config.json',
-	);
+	assert.deepEqual(lint(root), []);
 });
 
 test('ambiguous bare filename does not fail the default gate', () => {
