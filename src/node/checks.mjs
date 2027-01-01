@@ -793,12 +793,12 @@ function plain(line) {
 }
 
 function stylePolarity(plainText, match) {
-	const prefix = plainText.slice(0, match.index);
+	const prefix = plainText.slice(0, match.index).replaceAll('\u2019', "'");
 	return NEGATION_RE.test(prefix) ? 'neg' : 'pos';
 }
 
 function directive(line) {
-	const text = plain(line);
+	const text = plain(line).replaceAll('\u2019', "'");
 	const match = DIRECTIVE_RE.exec(text);
 	if (!match) return null;
 	const polarity = NEGATIVE.has(match[1].toLowerCase()) ? 'neg' : 'pos';

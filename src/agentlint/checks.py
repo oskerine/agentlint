@@ -1023,12 +1023,12 @@ def _plain(line: str) -> str:
 
 
 def _style_polarity(plain: str, match: re.Match[str]) -> str:
-    prefix = plain[: match.start()]
+    prefix = plain[: match.start()].replace("\u2019", "'")
     return "neg" if _NEGATION_RE.search(prefix) else "pos"
 
 
 def _directive(line: str) -> tuple[str, str] | None:
-    plain = _plain(line)
+    plain = _plain(line).replace("\u2019", "'")
     match = _DIRECTIVE_RE.match(plain)
     if match is None:
         return None
