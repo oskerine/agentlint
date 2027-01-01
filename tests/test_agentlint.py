@@ -563,3 +563,16 @@ def test_makefile_include_glob_and_cycles(tmp_path: Path) -> None:
     messages = lint_messages(tmp_path)
     assert not flagged(messages, 'Make target "alpha"'), messages
     assert not flagged(messages, 'Make target "beta"'), messages
+
+
+def test_line_number_paths(tmp_path: Path) -> None:
+    write(tmp_path / "src/app.py", "")
+    write(tmp_path / ".gitignore", "artifacts/\n")
+    text = (
+        "[one](src/missing.py:42) [range](src/other.py:42-50)\n"
+        "`src/third.py:42` `src/fourth.py:42-50`\n"
+        "[ok](src/app.py:42) `src/app.py:42-50`\n"
+        "[url](https://example.org:42) `src/:name.py:42` `artifacts/out.py:42`\n"
+    )
+    issues, _ = lint_text(text, display_path="AGENTS.md", file_dir=tmp_path, root=tmp_path)
+    assert [i.line for i in issues if i.rule_id == "AGL-PATH-001"] == [1, 1, 2, 2]
