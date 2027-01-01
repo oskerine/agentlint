@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Ignore `agentlint-disable`, `agentlint-disable-line`, `agentlint-disable-next-line` and `agentlint-enable` comments shown inside fenced code blocks or inline code spans, in both the Node and Python implementations, so documented examples cannot suppress findings. Real comments after an inline code span on the same line still work.
+
 ## 0.3.0 (2026-12-31)
 
 - Reduce false positives in path checks (`AGL-PATH-001`): ignore placeholder and example paths (`path/to/...`, `foo.test.ts`, `example.py`, `kebab-case.ts`, `YourService.node.ts`, `memory/YYYY-MM-DD.md`), URL schemes, domain-qualified module paths, npm dependency subpath imports, git branch patterns, Tailwind opacity utilities, all-caps slash lists, function arity notation, and paths listed under removed/deprecated sections.
