@@ -577,6 +577,18 @@ def test_makefile_include_glob_and_cycles(tmp_path: Path) -> None:
     assert not flagged(messages, 'Make target "beta"'), messages
 
 
+def test_encoded_link_delimiters_are_part_of_the_filename(tmp_path: Path) -> None:
+    file = tmp_path / "AGENTS.md"
+    write(tmp_path / "docs/C#.md", "")
+    write(tmp_path / "docs/index.md", "")
+    write(file, "[Guide](docs/C%23.md?view=raw#intro) and [Copy](docs/index.md%3Fcopy)\n")
+
+    issues, _, _ = lint_files([file], root=tmp_path)
+    assert [issue.message for issue in issues] == [
+        'Link target "docs/index.md%3Fcopy" does not exist'
+    ]
+
+
 def test_line_number_paths(tmp_path: Path) -> None:
     write(tmp_path / "src/app.py", "")
     write(tmp_path / ".gitignore", "artifacts/\n")

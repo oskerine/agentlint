@@ -100,6 +100,8 @@ The composite action sets up Python, installs the package bundled with the actio
 
 The parser understands fenced code blocks, inline code, Markdown links, bullets and numbered rules. Commands are checked in shell-like fenced blocks and inline code: `npm`/`pnpm`/`yarn`/`bun` scripts and `make` targets. Common English phrases such as `make sure` are not treated as Make targets. Slash phrases such as `and/or`, `read/write` and `CI/CD` are not treated as file paths. Missing paths under generated directories (`dist/`, `coverage/`, `build/`, …) or covered by the repo `.gitignore` are ignored.
 
+In local Markdown links, encode a literal `#` as `%23` and a literal `?` as `%3F`. For example, `[Guide](docs/C%23.md#intro)` checks `docs/C#.md`.
+
 Package lookup walks upward from the instruction file to the scan root and unions scripts from each `package.json`, so a nested workspace file can reference a root script. Makefile lookup still uses the nearest Makefile.
 
 Style-conflict detection is negation-aware: `Never use tabs for indentation.` and `Use spaces for indentation.` are consistent. Duplicate headings are compared within the same parent section path, so `## Testing` can appear under both `# Backend` and `# Frontend`.

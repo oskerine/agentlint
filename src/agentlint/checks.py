@@ -1064,8 +1064,8 @@ def _looks_like_path(token: str) -> bool:
 def _target_exists(
     token: str, file_dir: Path, root: Path, repo_index: RepoIndex | None = None
 ) -> bool:
-    target = unquote(token.strip().strip("\"'"))
-    target = target.split("#", 1)[0].split("?", 1)[0]
+    target = token.strip().strip("\"'")
+    target = unquote(target.split("#", 1)[0].split("?", 1)[0])
     target = _LINE_SUFFIX_RE.sub("", target)
     if not target:
         return True

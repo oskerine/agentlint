@@ -824,12 +824,13 @@ function looksLikePath(token) {
 
 function targetExists(token, fileDir, root, repoIndex = null) {
 	let target = token.trim().replace(/^["']|["']$/g, '');
+	target = target.split('#')[0].split('?')[0];
 	try {
 		target = decodeURIComponent(target);
 	} catch {
 		/* keep raw */
 	}
-	target = target.split('#')[0].split('?')[0].replace(LINE_SUFFIX_RE, '');
+	target = target.replace(LINE_SUFFIX_RE, '');
 	if (!target) return true;
 	for (const base of [fileDir, root]) {
 		try {
