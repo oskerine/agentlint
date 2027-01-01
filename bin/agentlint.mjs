@@ -8,6 +8,17 @@ import { disabledRulesFromConfig, loadConfig } from '../src/node/ignore.mjs';
 import { renderGithub, renderText, reportDict, sarifReport } from '../src/node/render.mjs';
 
 const VERSION = '0.3.0';
+const RULES = [
+    ['AGL-PATH-001', 'error', 'A Markdown link or inline-code path does not exist'],
+    ['AGL-PATH-002', 'info', 'A bare filename matches files in multiple directories (ambiguous)'],
+    ['AGL-CMD-001', 'error', 'A package-manager script is not defined in any nearby package.json'],
+    ['AGL-CMD-002', 'error', 'A make <target> is not defined in the nearest Makefile'],
+    ['AGL-DUP-001', 'warning', 'The same instruction line appears more than once in a file'],
+    ['AGL-DUP-002', 'warning', 'The same Markdown heading appears more than once in a section'],
+    ['AGL-CONFLICT-001', 'error', 'Opposing directives such as Always/Never use tabs'],
+    ['AGL-TOKEN-001', 'warning', 'File exceeds the estimated token budget (default 2000, --max-tokens)'],
+    ['AGL-IO-001', 'error', 'Instruction file is not readable UTF-8'],
+].map(([id, severity, description]) => ({ id, severity, description }));
 const USAGE = `Usage: agentlint [check] [paths...] [options]
 
 Lint AGENTS.md, CLAUDE.md and SKILL.md files for broken paths/commands,
@@ -17,6 +28,7 @@ Options:
   --format text|json|github|sarif  Output format (default: text, github emits workflow annotations, sarif emits SARIF 2.1.0)
   --max-tokens N                   Warn per file above this estimated token budget (default: 2000)
   --fail-on error|warning|never    Lowest severity that exits 1 (default: warning)
+  --list-rules                     List every rule and exit without scanning
   --version                        Print the version
   -h, --help                       Show this help
 `;
@@ -27,7 +39,7 @@ function fail(message, code = 2) {
 }
 
 function parseArgs(argv) {
-	const options = { format: 'text', maxTokens: 2000, failOn: 'warning', paths: [] };
+	const options = { format: 'text', maxTokens: 2000, failOn: 'warning', listRules: false, paths: [] };
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i];
 		if (arg === '-h' || arg === '--help') {
@@ -38,7 +50,11 @@ function parseArgs(argv) {
 			process.stdout.write(VERSION + '\n');
 			process.exit(0);
 		}
-		if (arg === 'check') continue;
+		if (arg === '--list-rules') {
+            options.listRules = true;
+            continue;
+        }
+        if (arg === 'check') continue;
 		if (arg.startsWith('--')) {
 			let key = arg;
 			let value = null;
@@ -71,6 +87,14 @@ function parseArgs(argv) {
 }
 
 const options = parseArgs(process.argv.slice(2));
+if (options.listRules) {
+    if (options.format === 'json') {
+        console.log(JSON.stringify(RULES, null, 2));
+    } else {
+        for (const rule of RULES) console.log(`${rule.id} ${rule.severity} ${rule.description}`);
+    }
+    process.exit(0);
+}
 const root = process.cwd();
 try {
 	const { files, warnings } = discoverFiles(options.paths);

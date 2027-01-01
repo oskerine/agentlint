@@ -16,6 +16,25 @@ from .ignore import disabled_rules_from_config, load_config
 from .render import render_github, render_text, report_dict, sarif_report, summary_counts
 
 
+_RULE_CATALOG: tuple[tuple[str, str, str], ...] = (
+    ("AGL-PATH-001", "error", "A Markdown link or inline-code path does not exist"),
+    ("AGL-PATH-002", "info", "A bare filename matches files in multiple directories (ambiguous)"),
+    ("AGL-CMD-001", "error", "A package-manager script is not defined in any nearby package.json"),
+    ("AGL-CMD-002", "error", "A make <target> is not defined in the nearest Makefile"),
+    ("AGL-DUP-001", "warning", "The same instruction line appears more than once in a file"),
+    ("AGL-DUP-002", "warning", "The same Markdown heading appears more than once in a section"),
+    ("AGL-CONFLICT-001", "error", "Opposing directives such as Always/Never use tabs"),
+    ("AGL-TOKEN-001", "warning", "File exceeds the estimated token budget (default 2000, --max-tokens)"),
+    ("AGL-IO-001", "error", "Instruction file is not readable UTF-8"),
+)
+
+
+RULES: tuple[dict[str, str], ...] = tuple(
+    {"id": rule_id, "severity": severity, "description": description}
+    for rule_id, severity, description in _RULE_CATALOG
+)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="agentlint",
@@ -51,6 +70,11 @@ def build_parser() -> argparse.ArgumentParser:
         default="warning",
         help="Lowest severity that makes the CLI exit 1 (default: warning)",
     )
+    parser.add_argument(
+        "--list-rules",
+        action="store_true",
+        help="List every rule ID, default severity and description, then exit",
+    )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser
 
@@ -65,6 +89,13 @@ def _display(path: Path, root: Path) -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.list_rules:
+        if args.format == "json":
+            print(json.dumps(list(RULES), indent=2, ensure_ascii=False))
+        else:
+            for rule in RULES:
+                print(f"{rule['id']} {rule['severity']} {rule['description']}")
+        return 0
     if args.max_tokens <= 0:
         parser.error("--max-tokens must be a positive integer")
     root = Path.cwd().resolve()

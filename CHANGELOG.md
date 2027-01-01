@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `--list-rules` to the Node and Python CLIs: print every rule ID, default severity and one-line description without scanning; combine with `--format json` for machine-readable output.
+
 - Keep encoded `#` and `?` characters in filenames when checking local links in Python and Node.
 - Conflict checks now recognize `Don’t` and `Don't` equally and keep the original spelling in findings.
 - Ignore `agentlint-disable`, `agentlint-disable-line`, `agentlint-disable-next-line` and `agentlint-enable` comments shown inside fenced code blocks or inline code spans, in both the Node and Python implementations, so documented examples cannot suppress findings. Real comments after an inline code span on the same line still work.
