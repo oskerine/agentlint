@@ -563,3 +563,22 @@ def test_makefile_include_glob_and_cycles(tmp_path: Path) -> None:
     messages = lint_messages(tmp_path)
     assert not flagged(messages, 'Make target "alpha"'), messages
     assert not flagged(messages, 'Make target "beta"'), messages
+
+
+def test_reference_definitions(tmp_path: Path) -> None:
+    write(tmp_path / ".gitignore", "artifacts/\n")
+    write(tmp_path / "existing.md", "")
+    text = (
+        "[guide][a] [guide][a] [other][]\n"
+        "[a]: docs/missing.md\n"
+        '  [other]: <docs/another file.md> "Title"\n'
+        "[ok]: existing.md\n"
+        "[url]: https://example.org/guide\n"
+        "[anchor]: #section\n"
+        "[ignored]: artifacts/file.md\n"
+        "[template]: docs/{name}.md\n"
+        "[skip]: missing.md <!-- agentlint-disable-line AGL-PATH-001 -->\n"
+        "~~~\n[example]: missing.md\n~~~\n"
+    )
+    issues, _ = lint_text(text, display_path="AGENTS.md", file_dir=tmp_path, root=tmp_path)
+    assert [i.line for i in issues if i.rule_id == "AGL-PATH-001"] == [2, 3]

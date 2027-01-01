@@ -5,7 +5,7 @@ import { isRuleFile, stripFrontMatter } from './discovery.mjs';
 import { GitIgnore, isGeneratedOrIgnored, isSlashPhrase } from './ignore.mjs';
 import { applySuppressions } from './suppress.mjs';
 
-const LINK_RE = /!?\[[^\]]*\]\(([^)]+)\)/g;
+const LINK_RE = /^ {0,3}\[[^\]]+\]:[ \t]*(<[^>]+>|[^\s<]+).*|!?\[[^\]]*\]\(([^)]+)\)/g;
 const INLINE_CODE_RE = /`([^`\n]+)`/g;
 const HEADING_RE = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
 const PATH_EXT_RE = /\.(?:md|markdown|py|pyi|ts|tsx|js|jsx|mjs|cjs|json|jsonc|ya?ml|toml|ini|cfg|sh|bash|zsh|ps1|bat|cmd|go|rs|rb|java|kt|swift|c|cc|cpp|h|hpp|css|scss|html|htm|txt|lock|sql|proto|graphql|tf|tfvars)$/i;
@@ -794,7 +794,7 @@ export function lintText(
 		const linkRe = new RegExp(LINK_RE.source, 'g');
 		let match;
 		while ((match = linkRe.exec(line)) !== null) {
-			const rawTarget = match[1].trim();
+			const rawTarget = (match[1] ?? match[2]).trim();
 			let target;
 			if (rawTarget.startsWith('<')) target = rawTarget.slice(1).split('>')[0];
 			else target = rawTarget ? rawTarget.split(/\s+/)[0] : '';

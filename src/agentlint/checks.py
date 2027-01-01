@@ -15,7 +15,9 @@ from .models import Issue
 from .suppress import apply_suppressions
 from .tokens import estimate_tokens
 
-_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
+_LINK_RE = re.compile(
+    r"^ {0,3}\[[^\]]+\]:[ \t]*(<[^>]+>|[^\s<]+).*|!?\[[^\]]*\]\(([^)]+)\)"
+)
 _INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 _PATH_EXT_RE = re.compile(
@@ -1064,7 +1066,7 @@ def lint_text(
 
     for number, line in content:
         for match in _LINK_RE.finditer(line):
-            raw_target = match.group(1).strip()
+            raw_target = (match.group(1) or match.group(2)).strip()
             if raw_target.startswith("<"):
                 target = raw_target[1:].split(">", 1)[0]
             else:

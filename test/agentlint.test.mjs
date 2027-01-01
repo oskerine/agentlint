@@ -282,3 +282,23 @@ test('non-UTF-8 instruction files are AGL-IO-001', () => {
 	assert.equal(filesChecked, 0);
 	assert.deepEqual(issues.map((issue) => issue.rule_id), ['AGL-IO-001']);
 });
+
+test('local reference definitions are checked once at the definition', () => {
+	const root = tempDir();
+	write(path.join(root, '.gitignore'), 'artifacts/\n');
+	write(path.join(root, 'existing.md'), '');
+	const text = [
+		'[guide][a] [guide][a] [other][]',
+		'[a]: docs/missing.md',
+		'  [other]: <docs/another file.md> "Title"',
+		'[ok]: existing.md',
+		'[url]: https://example.org/guide',
+		'[anchor]: #section',
+		'[ignored]: artifacts/file.md',
+		'[template]: docs/{name}.md',
+		'[skip]: missing.md <!-- agentlint-disable-line AGL-PATH-001 -->',
+		'~~~', '[example]: missing.md', '~~~',
+	].join('\n');
+	const { issues } = lintText(text, { displayPath: 'AGENTS.md', fileDir: root, root });
+	assert.deepEqual(issues.filter((i) => i.rule_id === 'AGL-PATH-001').map((i) => i.line), [2, 3]);
+});
