@@ -66,7 +66,21 @@ const PM_SCOPE_OPTIONS = new Set([
 const PM_TOOL_BINARIES = new Set([
 	'vitest', 'jest', 'eslint', 'tsc', 'prettier', 'biome', 'turbo', 'tsx', 'webpack', 'vite',
 	'playwright', 'mocha', 'rollup', 'esbuild', 'supabase', 'next', 'nx',
+	'changeset', 'changesets', 'wrangler', 'drizzle-kit', 'prisma', 'storybook', 'astro',
+	'nuxt', 'svelte-kit', 'cypress', 'knip', 'oxlint', 'oxfmt', 'typedoc', 'tsup', 'unbuild',
+	'tsdown', 'rimraf', 'concurrently', 'husky', 'lint-staged', 'swc', 'babel', 'nodemon',
+	'pm2', 'serve',
 ]);
+const PM_PROSE_WORDS = new Set([
+	'or', 'and', 'not', 'only', 'monorepo', 'monorepos', 'repo', 'repos', 'project', 'projects',
+	'package', 'packages', 'workspace', 'workspaces', 'instead', 'here', 'too', 'also', 'for',
+	'with', 'to', 'from', 'in', 'on', 'is', 'are', 'will', 'can', 'should', 'must', 'if',
+	'when', 'that', 'this', 'it', 'as', 'by', 'at', 'of', 'the', 'a', 'an', 'over', 'vs',
+	'versus', 'rather', 'than', 'still', 'just', 'never', 'always', 'scripts', 'script',
+	'commands', 'command', 'cli', 'tool', 'tools', 'manager', 'lockfile', 'lock', 'cache',
+	'store', 'registry', 'version',
+]);
+const PM_PROSE_BEFORE_RE = /\b(?:uses?|using|prefer|with|via|from|not|or|and|for|like|vs\.?|versus|over|instead\s+of|only)\s+$/i;
 const PM_EXTRA_BUILTINS = new Set([
 	'upgrade', 'env', 'setup', 'self-update', 'workspaces', 'workspace', 'down', 'uninstall',
 	'dist-tag', 'dist-tags', 'pm', 'pkg', 'root', 'bin', 'bugs', 'docs', 'repo', 'home', 'owner',
@@ -116,12 +130,13 @@ function packageScriptFromTokens(tokens) {
 	}
 	if (index >= tokens.length) return null;
 	const name = tokens[index];
+	const lowered = name.toLowerCase();
+	if (PM_TOOL_BINARIES.has(lowered)) return null;
 	if (!sawRun) {
-		const lowered = name.toLowerCase();
 		if (PM_EXEC_WORDS.has(lowered)) return null;
 		if (PACKAGE_BUILTINS.has(lowered) && !PM_SCRIPT_BUILTINS.has(lowered)) return null;
 		if (PM_EXTRA_BUILTINS.has(lowered) && !PM_SCRIPT_BUILTINS.has(lowered)) return null;
-		if (PM_TOOL_BINARIES.has(lowered)) return null;
+		if (PM_PROSE_WORDS.has(lowered) || /^[A-Z]{2,}$/.test(name)) return null;
 	}
 	for (const tok of tokens.slice(0, index)) {
 		if (['-e', '--eval', '--print', '-p'].includes(tok.split('=', 1)[0])) return null;
@@ -131,7 +146,7 @@ function packageScriptFromTokens(tokens) {
 	if ([...'<>{}[]*$|'].some((ch) => name.includes(ch))) return null;
 	if (name.includes('...') || name.includes('\u2026') || name.includes('YOUR_') || name.includes('EXAMPLE_')) return null;
 	if (['-', ':', '/', '.'].some((ch) => name.endsWith(ch))) return null;
-	if (name.includes('/') && SCRIPT_FILE_EXT_RE.test(name)) return null;
+	if (SCRIPT_FILE_EXT_RE.test(name)) return null;
 	if (name.includes('/') && name.startsWith('./')) return null;
 	if (!SCRIPT_NAME_RE.test(name)) return null;
 	return name;
@@ -142,8 +157,12 @@ function* packageMentions(text) {
 		const re = new RegExp(PM_START_RE.source, 'g');
 		let match;
 		while ((match = re.exec(segment)) !== null) {
+			const before = segment.slice(0, match.index);
 			const rest = segment.slice(match.index + match[0].length);
 			if (!/^\s/.test(rest)) continue;
+			const parts = rest.trim().split(/\s+/);
+			const firstWord = parts[0] ? rstripChars(stripChars(parts[0], '"\x27()\u0060'), ',\u0060') : '';
+			if (!PM_RUN_WORDS.has(firstWord) && PM_PROSE_BEFORE_RE.test(before)) continue;
 			const tokens = [];
 			for (const raw of rest.split(/\s+/)) {
 				if (!raw) continue;
@@ -172,7 +191,32 @@ const EXTRA_SLASH_PHRASES = new Set([
 	'frontend/backend', 'client/server',
 ]);
 const PLACEHOLDER_RE = /(?:<[^>]*>|\{[^}]*\}|\[[^\]]*\]|\*|\.{3}|\u2026|(?:^|[/_.-])(?:YOUR|EXAMPLE)[_.-]|(?:^|\/)path\/to\/|:|\\|\$)/i;
-const BARE_EXT_RE = /^\.[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)?$/;
+const BARE_EXT_RE = /^\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+$|^\.[A-Za-z0-9]+$/;
+const URL_SCHEME_PREFIXES = [
+	'http://', 'https://', 'ftp://', 'ws://', 'wss://', 'ssh://', 'git://',
+	'file://', 'mailto:', 'tel:', 'data:',
+];
+const PLACEHOLDER_PATH_RE = /(?:^path\/to(?:\/|$)|\b(?:YYYY|MM|DD)[-_](?:MM|DD|YYYY)\b|^\.\/(?:module|file|example|component|service|utils?)$)/i;
+const PLACEHOLDER_STEM_RE = /^(?:foo|bar|baz|qux|example|sample|demo|dummy|placeholder|template|kebab-case|snake_case|camel-?case|pascal-?case|my[-_]?(?:file|app|module|component|service|plugin|test|script|package)|your[-_]?(?:file|app|module|component|service|plugin|test|script|package)|name|filename|specific_test|newcommand)(?:\.[A-Za-z0-9_-]+)*$/i;
+const PLACEHOLDER_PASCAL_RE = /^(?:Your|My)[A-Z][A-Za-z0-9]*(?:\.[A-Za-z0-9_-]+)*$/;
+const DOMAIN_MODULE_RE = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|dev|app|ai|co|edu|gov|gg|me|in|xyz|sh|rs|uk|de|fr|jp|cn|cloud|tech|tools|pkg)\//i;
+const ALL_CAPS_SLASH_RE = /^[A-Z0-9_]{2,}(?:\/[A-Z0-9_]{2,})+$/;
+const TAILWIND_OPACITY_RE = /^(?:bg|text|border|ring|fill|stroke|from|via|to|divide|outline|shadow|accent|caret|decoration|placeholder)-[a-z0-9-]+\/\d{1,3}$/;
+const ARITY_RE = /^[a-z_][a-z0-9_?!]*\/\d{1,2}$/;
+const BRANCH_PREFIXES = new Set([
+	'feature', 'feat', 'fix', 'bugfix', 'hotfix', 'chore', 'release', 'claude', 'codex',
+	'copilot', 'cursor', 'devin', 'agent', 'ci', 'docs', 'refactor', 'test', 'perf', 'wip',
+]);
+const REMOVED_HEADING_RE = /\b(?:removed|deleted|deprecated|legacy\s+files?|changelog|migration\s+history)\b/i;
+const GENERIC_BARE_AFTER_RE = /^\s*(?:\x60|\*|_)*\s*(?:files?|configs?|manifests?|templates?|entries|directories|folders)\b/i;
+const GENERIC_BARE_BEFORE_RE = /\b(?:each|every|any|a|an|root|appropriate|new|create|creating|per[-\s]+\w+)\s+(?:\x60|\*|_)*$/i;
+const TEMPLATE_DIR_NAMES = new Set(['templates', 'template', 'archetypes', 'scaffolds', 'boilerplates']);
+const DOC_DIR_NAMES = new Set(['docs', 'doc', 'documentation', 'user-guide', 'user-guide-zh']);
+const DUP_METADATA_RE = /^(?:impact|version|placeholders|status|priority|category|severity|author|license|owner|stage|phase|type|tags|level)\s*:/i;
+const PROJECT_MANIFESTS = new Set([
+	'package.json', 'pyproject.toml', 'Cargo.toml', 'go.mod', 'pom.xml',
+	'build.gradle', 'build.gradle.kts', 'setup.py',
+]);
 const NEGATED_BEFORE_RE = /(?:\bno\b|\bwithout\b|\bnot\s+(?:use|using|have|create|need)\b|\b(?:doesn['\u2019]t|does\s+not|don['\u2019]t|do\s+not|never)\s+(?:use|uses|have|has|create|need|include|ship|contain|require)\b|\bavoid\s+(?:creating|adding)\b)[^.;!?]*$/i;
 const NEGATED_AFTER_RE = /^[^.;!?]*?\b(?:does\s+not\s+exist|doesn['\u2019]t\s+exist|is\s+(?:absent|missing)|not\s+(?:present|created|needed|required)|may\s+not\s+exist|might\s+not\s+exist)\b/i;
 const GITHUB_CONTEXT_RE = /(?:github\.com\/|\buses:|\bgithub:|\brepositor(?:y|ies)\b|\brepos?\b|\bgithub\b|\bgh\s+(?:repo|api|pr|issue)|\bfork(?:s|ed)?\b|\bremote\b)/i;
@@ -227,6 +271,8 @@ class RepoIndex {
 		this.nestedScripts = null;
 		this.hasPackage = null;
 		this.nestedTargets = null;
+		this.workspaceRootsCache = null;
+		this.packageDeps = null;
 	}
 
 	*walk() {
@@ -283,13 +329,26 @@ class RepoIndex {
 
 	scanManifests() {
 		const scripts = new Set();
+		const deps = new Set();
 		const targets = new Set();
 		let hasPackage = false;
 		for (const [current, filenames] of this.walk()) {
 			if (filenames.includes('package.json')) {
 				hasPackage = true;
-				const found = packageScripts(path.join(current, 'package.json'));
+				const pkgPath = path.join(current, 'package.json');
+				const found = packageScripts(pkgPath);
 				if (found) for (const s of found) scripts.add(s);
+				try {
+					const data = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+					if (data && typeof data === 'object') {
+						for (const field of ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']) {
+							const block = data[field];
+							if (block && typeof block === 'object') {
+								for (const k of Object.keys(block)) deps.add(k.toLowerCase());
+							}
+						}
+					}
+				} catch {}
 			}
 			for (const filename of filenames) {
 				if (['Makefile', 'makefile', 'GNUmakefile'].includes(filename) || filename.endsWith('.mk')) {
@@ -298,6 +357,7 @@ class RepoIndex {
 			}
 		}
 		this.nestedScripts = scripts;
+		this.packageDeps = deps;
 		this.hasPackage = hasPackage;
 		this.nestedTargets = targets;
 	}
@@ -305,6 +365,11 @@ class RepoIndex {
 	getNestedScripts() {
 		if (this.nestedScripts === null) this.scanManifests();
 		return this.nestedScripts;
+	}
+
+	getPackageDependencies() {
+		if (this.packageDeps === null) this.scanManifests();
+		return this.packageDeps;
 	}
 
 	hasAnyPackage() {
@@ -315,6 +380,146 @@ class RepoIndex {
 	getNestedMakeTargets() {
 		if (this.nestedTargets === null) this.scanManifests();
 		return this.nestedTargets;
+	}
+
+	expandWorkspaceGlobs(patterns, out) {
+		for (const raw of patterns) {
+			const pat = stripChars(String(raw).trim(), '"\x27').replace(/^\.\//, '').replace(/\/+$/, '');
+			if (!pat || pat.startsWith('!')) continue;
+			if (/[*?[]/.test(pat)) {
+				const segments = pat.split('/').filter(Boolean);
+				const walkGlob = (dir, idx) => {
+					if (idx >= segments.length) {
+						if (isDir(dir)) out.add(dir);
+						return;
+					}
+					const seg = segments[idx];
+					if (seg === '**') {
+						walkGlob(dir, idx + 1);
+						let entries;
+						try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+						for (const e of entries) {
+							if (e.isDirectory() && !REPO_INDEX_SKIP.has(e.name)) {
+								walkGlob(path.join(dir, e.name), idx);
+							}
+						}
+						return;
+					}
+					const re = globToRegExp(seg);
+					let entries;
+					try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+					for (const e of entries) {
+						if (e.isDirectory() && !REPO_INDEX_SKIP.has(e.name) && re.test(e.name)) {
+							walkGlob(path.join(dir, e.name), idx + 1);
+						}
+					}
+				};
+				walkGlob(this.root, 0);
+			} else {
+				const candidate = path.join(this.root, pat);
+				if (isDir(candidate)) out.add(candidate);
+			}
+		}
+	}
+
+	declaredWorkspaceRoots() {
+		const found = new Set();
+		const pkg = path.join(this.root, 'package.json');
+		if (isFile(pkg)) {
+			try {
+				const data = JSON.parse(fs.readFileSync(pkg, 'utf8'));
+				const ws = data?.workspaces;
+				if (Array.isArray(ws)) this.expandWorkspaceGlobs(ws.filter((x) => typeof x === 'string'), found);
+				else if (ws && typeof ws === 'object' && Array.isArray(ws.packages)) {
+					this.expandWorkspaceGlobs(ws.packages.filter((x) => typeof x === 'string'), found);
+				}
+			} catch {}
+		}
+		const pnpmWs = path.join(this.root, 'pnpm-workspace.yaml');
+		if (isFile(pnpmWs)) {
+			try {
+				let inPackages = false;
+				const patterns = [];
+				for (const rawLine of fs.readFileSync(pnpmWs, 'utf8').split(/\r?\n/)) {
+					const stripped = rawLine.trim();
+					if (!stripped || stripped.startsWith('#')) continue;
+					if (stripped.startsWith('packages:')) { inPackages = true; continue; }
+					if (inPackages) {
+						if (/^\s/.test(rawLine) || stripped.startsWith('-')) {
+							if (stripped.startsWith('-')) patterns.push(stripped.slice(1).trim());
+						} else {
+							inPackages = false;
+						}
+					}
+				}
+				this.expandWorkspaceGlobs(patterns, found);
+			} catch {}
+		}
+		const goWork = path.join(this.root, 'go.work');
+		if (isFile(goWork)) {
+			try {
+				let inUse = false;
+				for (const rawLine of fs.readFileSync(goWork, 'utf8').split(/\r?\n/)) {
+					const stripped = rawLine.split('//', 1)[0].trim();
+					if (!stripped) continue;
+					if (stripped.startsWith('use (')) { inUse = true; continue; }
+					if (inUse) {
+						if (stripped === ')') { inUse = false; continue; }
+						this.expandWorkspaceGlobs([stripped], found);
+					} else if (stripped.startsWith('use ')) {
+						this.expandWorkspaceGlobs([stripped.slice(4).trim()], found);
+					}
+				}
+			} catch {}
+		}
+		const cargo = path.join(this.root, 'Cargo.toml');
+		if (isFile(cargo)) {
+			try {
+				const text = fs.readFileSync(cargo, 'utf8');
+				const wsMatch = text.match(/\[workspace\]([\s\S]*?)(?:\n\[|$)/);
+				if (wsMatch) {
+					const memMatch = wsMatch[1].match(/members\s*=\s*\[([\s\S]*?)\]/);
+					if (memMatch) {
+						const members = [...memMatch[1].matchAll(/["\x27]([^"\x27]+)["\x27]/g)].map((m) => m[1]);
+						this.expandWorkspaceGlobs(members, found);
+					}
+				}
+			} catch {}
+		}
+		return found;
+	}
+
+	getWorkspaceRoots() {
+		if (this.workspaceRootsCache === null) {
+			const roots = this.declaredWorkspaceRoots();
+			for (const [current, filenames] of this.walk()) {
+				if (filenames.some((name) => PROJECT_MANIFESTS.has(name))) {
+					roots.add(current);
+					if (isDir(path.join(current, 'src'))) roots.add(path.join(current, 'src'));
+					if (filenames.includes('pyproject.toml') || filenames.includes('setup.py')) {
+						try {
+							for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+								if (!entry.isDirectory() || REPO_INDEX_SKIP.has(entry.name)) continue;
+								const subDir = path.join(current, entry.name);
+								if (isFile(path.join(subDir, '__init__.py'))) roots.add(subDir);
+								if (entry.name === 'src') {
+									for (const sub of fs.readdirSync(subDir, { withFileTypes: true })) {
+										if (sub.isDirectory() && isFile(path.join(subDir, sub.name, '__init__.py'))) {
+											roots.add(path.join(subDir, sub.name));
+										}
+									}
+								}
+							}
+						} catch {}
+					}
+				}
+			}
+			for (const ws of [...roots]) {
+				if (isDir(path.join(ws, 'src'))) roots.add(path.join(ws, 'src'));
+			}
+			this.workspaceRootsCache = [...roots].sort(compareCodePoints);
+		}
+		return this.workspaceRootsCache;
 	}
 }
 
@@ -343,11 +548,73 @@ function githubRepoReference(value, line, fileDir, root) {
 	return /[A-Z]/.test(first);
 }
 
+function isPlaceholder(value, isLink = false) {
+	if (PLACEHOLDER_RE.test(value)) return true;
+	if (isLink) return false;
+	if (PLACEHOLDER_PATH_RE.test(value)) return true;
+	let cleaned = value.split('#', 1)[0].split('?', 1)[0];
+	cleaned = cleaned.replace(/:\d+(?:-\d+)?$/, '');
+	const basename = cleaned.includes('/') ? cleaned.slice(cleaned.lastIndexOf('/') + 1) : cleaned;
+	return PLACEHOLDER_STEM_RE.test(basename) || PLACEHOLDER_PASCAL_RE.test(basename);
+}
+
+function isTemplateFile(relPath) {
+	const parts = String(relPath).replace(/\\/g, '/').split('/').filter(Boolean);
+	if (parts.length < 2) return false;
+	const dirs = new Set(parts.slice(0, -1).map((p) => p.toLowerCase()));
+	for (const d of dirs) if (TEMPLATE_DIR_NAMES.has(d)) return true;
+	return false;
+}
+
+function isTemplateOrDocFile(relPath) {
+	if (isTemplateFile(relPath)) return true;
+	const parts = String(relPath).replace(/\\/g, '/').split('/').filter(Boolean);
+	if (parts.length < 2) return false;
+	const dirs = new Set(parts.slice(0, -1).map((p) => p.toLowerCase()));
+	if (parts[parts.length - 1] === 'agents.md') {
+		for (const d of dirs) if (DOC_DIR_NAMES.has(d)) return true;
+	}
+	return false;
+}
+
+function isGenericBareMention(line, start, end) {
+	const beforeParts = line.slice(0, start).split(/[.;!?]\s/);
+	const before = beforeParts[beforeParts.length - 1];
+	const after = line.slice(end);
+	return GENERIC_BARE_AFTER_RE.test(after) || GENERIC_BARE_BEFORE_RE.test(before);
+}
+
+function skipDuplicateLine(line) {
+	const p = plain(line);
+	if (p.endsWith(':')) return true;
+	if (DUP_METADATA_RE.test(p) && p.split(/\s+/).length <= 8) return true;
+	return false;
+}
+
 function skipPathReference(value, line, start, end, fileDir, root, previous = '') {
 	const cleaned = value.split('#', 1)[0];
-	if (PLACEHOLDER_RE.test(value) || BARE_EXT_RE.test(cleaned)) return true;
+	if (isPlaceholder(value, false) || BARE_EXT_RE.test(cleaned)) return true;
 	if (cleaned.startsWith(':')) return true;
 	if (GIT_REF_RE.test(cleaned) || EXTRA_SLASH_PHRASES.has(cleaned.toLowerCase())) return true;
+	if (ALL_CAPS_SLASH_RE.test(cleaned) || TAILWIND_OPACITY_RE.test(cleaned) || ARITY_RE.test(cleaned)) {
+		return true;
+	}
+	if (DOMAIN_MODULE_RE.test(cleaned)) {
+		const firstSeg = cleaned.split('/', 1)[0];
+		if (!isDir(path.join(fileDir, firstSeg)) && !isDir(path.join(root, firstSeg))) return true;
+	}
+	if (cleaned.includes('/') && !cleaned.startsWith('./') && !cleaned.startsWith('../')) {
+		const parts = cleaned.split('/');
+		if (
+			parts.length === 2 &&
+			BRANCH_PREFIXES.has(parts[0].toLowerCase()) &&
+			!PATH_EXT_RE.test(parts[1]) &&
+			!isDir(path.join(fileDir, parts[0])) &&
+			!isDir(path.join(root, parts[0]))
+		) {
+			return true;
+		}
+	}
 	if (mentionNegated(line, start, end, previous)) return true;
 	return githubRepoReference(cleaned, line, fileDir, root);
 }
@@ -543,7 +810,7 @@ function directive(line) {
 function looksLikePath(token) {
 	let value = token.trim().replace(/^["']|["']$/g, '');
 	if (!value || value.length > 200 || /\s/.test(value)) return false;
-	if (/^(?:https?:\/\/|mailto:|tel:|data:|#|@)/.test(value)) return false;
+	if ([...URL_SCHEME_PREFIXES, '#', '@'].some((p) => value.startsWith(p))) return false;
 	if (/[?*<>{}[\]()|$=]/.test(value)) return false;
 	if (value.startsWith('~') || value.startsWith('/') || value.startsWith('-')) return false;
 	value = value.replace(/:\d+(?:-\d+)?$/, '');
@@ -554,7 +821,7 @@ function looksLikePath(token) {
 	return PATH_EXT_RE.test(value);
 }
 
-function targetExists(token, fileDir, root) {
+function targetExists(token, fileDir, root, repoIndex = null) {
 	let target = token.trim().replace(/^["']|["']$/g, '');
 	try {
 		target = decodeURIComponent(target);
@@ -570,11 +837,20 @@ function targetExists(token, fileDir, root) {
 			/* ignore */
 		}
 	}
+	if (repoIndex && target.includes('/') && !target.startsWith('./') && !target.startsWith('../')) {
+		for (const wsRoot of repoIndex.getWorkspaceRoots()) {
+			try {
+				if (fs.existsSync(path.resolve(wsRoot, target))) return true;
+			} catch {
+				/* ignore */
+			}
+		}
+	}
 	return false;
 }
 
-function pathMissing(token, fileDir, root, gitignore) {
-	if (targetExists(token, fileDir, root)) return false;
+function pathMissing(token, fileDir, root, gitignore, repoIndex = null) {
+	if (targetExists(token, fileDir, root, repoIndex)) return false;
 	return !isGeneratedOrIgnored(token, fileDir, root, gitignore);
 }
 
@@ -702,7 +978,7 @@ export function lintText(
 	};
 	const { content, code } = splitFencedBlocks(text);
 	const tokens = text ? Math.max(1, Math.ceil(text.length / 4)) : 0;
-	if (tokens > maxTokens) {
+	if (tokens > maxTokens && !isTemplateOrDocFile(shown)) {
 		add('AGL-TOKEN-001', 'warning', 1, `File is about ${tokens} tokens, above the ${maxTokens}-token budget`, 'Move details into linked docs or remove repeated instructions.');
 	}
 	const seenHeadings = new Map();
@@ -728,7 +1004,7 @@ export function lintText(
 		}
 		if (!stripped || stripped.startsWith('|') || stripped.startsWith('<!--')) continue;
 		const normalized = normalizedLine(line);
-		if (normalized.length >= 12) {
+		if (normalized.length >= 12 && !skipDuplicateLine(line)) {
 			if (seenLines.has(normalized)) {
 				add('AGL-DUP-001', 'warning', number, `Duplicate instruction "${stripBullet(line)}" (first on line ${seenLines.get(normalized)})`, 'Keep one copy and link to it instead of repeating the rule.');
 			} else seenLines.set(normalized, number);
@@ -790,7 +1066,27 @@ export function lintText(
 		lastLine = line;
 	}
 
+	const isTemplate = isTemplateFile(shown);
+	const pathHeadingStack = [];
+	let inRemovedBold = false;
 	for (const [number, line] of content) {
+		if (isTemplate) continue;
+		const strippedLine = line.trim();
+		const heading = HEADING_RE.exec(strippedLine);
+		if (heading) {
+			const level = heading[1].length;
+			const title = heading[2].trim();
+			while (pathHeadingStack.length && pathHeadingStack[pathHeadingStack.length - 1][0] >= level) {
+				pathHeadingStack.pop();
+			}
+			pathHeadingStack.push([level, title]);
+			inRemovedBold = false;
+			continue;
+		}
+		if (strippedLine.startsWith('**') && strippedLine.replace(/:+$/, '').endsWith('**')) {
+			inRemovedBold = REMOVED_HEADING_RE.test(strippedLine);
+		}
+		const inRemovedSection = inRemovedBold || pathHeadingStack.some(([, h]) => REMOVED_HEADING_RE.test(h));
 		const linkRe = new RegExp(LINK_RE.source, 'g');
 		let match;
 		while ((match = linkRe.exec(line)) !== null) {
@@ -798,9 +1094,9 @@ export function lintText(
 			let target;
 			if (rawTarget.startsWith('<')) target = rawTarget.slice(1).split('>')[0];
 			else target = rawTarget ? rawTarget.split(/\s+/)[0] : '';
-			if (!target || /^(?:https?:\/\/|mailto:|tel:|data:|#)/.test(target)) continue;
+			if (!target || [...URL_SCHEME_PREFIXES, '#'].some((p) => target.startsWith(p))) continue;
 			if (target.startsWith('/') || target.startsWith('~')) continue;
-			if (!PLACEHOLDER_RE.test(target) && pathMissing(target, fileDir, root, ignore)) {
+			if (!inRemovedSection && !isPlaceholder(target, true) && pathMissing(target, fileDir, root, ignore, index)) {
 				add('AGL-PATH-001', 'error', number, `Link target "${target}" does not exist`, 'Fix the path, restore the file, or remove the link.');
 			}
 		}
@@ -811,17 +1107,25 @@ export function lintText(
 			let tokenMatch;
 			while ((tokenMatch = tokenRe.exec(match[1])) !== null) {
 				const token = tokenMatch[0];
-				const cleaned = token.trim().replace(/^["']|["']$/g, '').replace(/[.,;:]+$/, '');
+				const cleaned = token.trim().replace(/^["']+|["']+$/g, '').replace(/[.,;:]+$/, '').replace(/^["']+|["']+$/g, '');
 				if (!looksLikePath(cleaned)) continue;
 				const offset = spanStart + tokenMatch.index + token.indexOf(cleaned);
 				if (skipPathReference(cleaned, line, offset, offset + cleaned.length, fileDir, root, previousLines.get(number) ?? '')) continue;
+				if (cleaned.includes('/') && !cleaned.startsWith('./') && !cleaned.startsWith('../') && !PATH_EXT_RE.test(cleaned)) {
+					const firstSeg = cleaned.split('/', 1)[0].toLowerCase();
+					if (index.getPackageDependencies().has(firstSeg) && !isDir(path.join(fileDir, firstSeg)) && !isDir(path.join(root, firstSeg))) {
+						continue;
+					}
+				}
 				const bare = !cleaned.includes('/') && !cleaned.startsWith('.');
 				const matches = bare ? index.basenamePaths(cleaned) : [];
 				if (matches.length >= 2) {
+					if (isFile(path.join(fileDir, cleaned))) continue;
+					if (isGenericBareMention(line, offset, offset + cleaned.length)) continue;
 					add('AGL-PATH-002', 'info', number, ambiguousMessage(cleaned, matches), 'Use a path relative to the instruction file or the repository root.');
 					continue;
 				}
-				if (pathMissing(cleaned, fileDir, root, ignore)) {
+				if (!inRemovedSection && pathMissing(cleaned, fileDir, root, ignore, index)) {
 					if (bare && matches.length) continue;
 					add('AGL-PATH-001', 'error', number, `Path "${cleaned}" does not exist`, 'Fix the path, restore the file, or remove the reference.');
 				}
