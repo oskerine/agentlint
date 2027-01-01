@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Keep encoded `#` and `?` characters in filenames when checking local links in Python and Node.
+
 ## 0.2.0 (2026-12-26)
 
 - Discover Cursor rule files (`.cursor/rules/**/*.mdc`, `.cursor/rules/**/*.md` and the legacy `.cursorrules`), Windsurf rule files (`.windsurfrules` and `.windsurf/rules/**/*.md`) and Cline rule files (`.clinerules` and `.clinerules/**/*.md`) automatically, including nested copies, with the same skipped directories as before.

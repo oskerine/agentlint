@@ -556,12 +556,13 @@ function looksLikePath(token) {
 
 function targetExists(token, fileDir, root) {
 	let target = token.trim().replace(/^["']|["']$/g, '');
+	target = target.split('#')[0].split('?')[0];
 	try {
 		target = decodeURIComponent(target);
 	} catch {
 		/* keep raw */
 	}
-	target = target.split('#')[0].split('?')[0].replace(/:\d+(?:-\d+)?$/, '');
+	target = target.replace(/:\d+(?:-\d+)?$/, '');
 	if (!target) return true;
 	for (const base of [fileDir, root]) {
 		try {

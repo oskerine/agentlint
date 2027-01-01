@@ -282,3 +282,14 @@ test('non-UTF-8 instruction files are AGL-IO-001', () => {
 	assert.equal(filesChecked, 0);
 	assert.deepEqual(issues.map((issue) => issue.rule_id), ['AGL-IO-001']);
 });
+
+test('encoded link delimiters are part of the filename', () => {
+	const root = tempDir();
+	const file = path.join(root, 'AGENTS.md');
+	write(path.join(root, 'docs/C#.md'), '');
+	write(path.join(root, 'docs/index.md'), '');
+	write(file, '[Guide](docs/C%23.md?view=raw#intro) and [Copy](docs/index.md%3Fcopy)\n');
+
+	const { issues } = lintFiles([file], { root });
+	assert.deepEqual(issues.map((issue) => issue.message), ['Link target "docs/index.md%3Fcopy" does not exist']);
+});
