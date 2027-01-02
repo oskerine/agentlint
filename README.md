@@ -194,6 +194,8 @@ Python code lives in `src/agentlint/`, Node code in `src/node/` with `bin/agentl
 - Token counts are approximate (characters / 4).
 - Gitignore matching covers common `.gitignore` patterns at the scan root; nested ignore files are not loaded.
 
+Notes and benchmarks: [altikhonou.substack.com](https://altikhonou.substack.com/?utm_source=github&utm_medium=readme&utm_campaign=agentlint).
+
 ## License
 
 MIT © 2026 Al Tikhonou. See [LICENSE](LICENSE).
